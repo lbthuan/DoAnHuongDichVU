@@ -1,0 +1,327 @@
+# ==============================================================================
+# Hệ thống Quản lý Chuỗi Cửa hàng & Bán hàng POS (Kiến trúc SOA - 8 Microservices)
+# Chạy hạ tầng + Gateway + Identity: docker compose up -d --build
+# ==============================================================================
+
+networks:
+  soa-network:
+    name: soa-network
+    driver: bridge
+
+volumes:
+  sqlserver_data:
+  rabbitmq_data:
+  redis_data:
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. HẠ TẦNG DÙNG CHUNG (Infrastructure)
+  # ----------------------------------------------------------------------------
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: soa-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-SoaChainStore@2026!}
+    ports:
+      - "${SQL_HOST_PORT:-1433}:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    networks:
+      - soa-network
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -Q \"SELECT 1\" || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -Q \"SELECT 1\"",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 25s
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: soa-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-soa_admin}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-soa_rabbit_2026}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_UI_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - soa-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+    container_name: soa-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - soa-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # 2. SERVICES THÀNH VIÊN 1 (API Gateway 5000 & Identity Service 5001)
+  # ----------------------------------------------------------------------------
+  identity-service:
+    build:
+      context: ./services/identity-service
+      dockerfile: Dockerfile
+    container_name: soa-identity-service
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      HOST: 0.0.0.0
+      PORT: 5001
+      SQL_SERVER: sqlserver
+      SQL_PORT: 1433
+      SQL_DATABASE: IdentityDB
+      SQL_USER: sa
+      SQL_PASSWORD: ${MSSQL_SA_PASSWORD:-SoaChainStore@2026!}
+      SQL_ENCRYPT: "false"
+      SQL_TRUST_CERT: "true"
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-soa-chain-store-dev-jwt-secret-key-2026}
+      JWT_ACCESS_EXPIRES_IN: 15m
+      JWT_REFRESH_EXPIRES_IN: 7d
+      ON_DUTY_WINDOW_MINUTES: 30
+    ports:
+      - "5001:5001"
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - soa-network
+
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: Dockerfile
+    container_name: soa-api-gateway
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      HOST: 0.0.0.0
+      PORT: 5000
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      JWT_SECRET: ${JWT_SECRET:-soa-chain-store-dev-jwt-secret-key-2026}
+      REDIS_URL: redis://redis:6379
+      PROXY_TIMEOUT_MS: 5000
+      ENABLE_ACCESS_LOG: "true"
+      RATE_LIMIT_WINDOW_MS: 60000
+      RATE_LIMIT_MAX_WEB: 120
+      RATE_LIMIT_MAX_MOBILE: 60
+      IDENTITY_SERVICE_URL: http://identity-service:5001
+      CATALOG_SERVICE_URL: http://catalog-service:5002
+      INVENTORY_SERVICE_URL: http://inventory-service:5003
+      ORDER_SERVICE_URL: http://order-service:5004
+      LOYALTY_SERVICE_URL: http://loyalty-service:5005
+      INTEGRATION_SERVICE_URL: http://integration-service:5006
+      REPORT_SERVICE_URL: http://report-service:5007
+    ports:
+      - "5000:5000"
+    depends_on:
+      identity-service:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    networks:
+      - soa-network
+
+  # ----------------------------------------------------------------------------
+  # 3. KHUNG CẤU HÌNH MẪU CHO 6 SERVICE CÒN LẠI (Port 5002 -> 5007)
+  # Các thành viên khác bỏ comment từng block tương ứng khi tạo xong thư mục service.
+  # Lưu ý: Mỗi service dùng 1 Database riêng trên SQL Server (cấm FK chéo service).
+  # ----------------------------------------------------------------------------
+
+  # catalog-service:
+  #   build:
+  #     context: ./services/catalog-service
+  #     dockerfile: Dockerfile
+  #   container_name: soa-catalog-service
+  #   restart: unless-stopped
+  #   environment:
+  #     NODE_ENV: ${NODE_ENV:-development}
+  #     HOST: 0.0.0.0
+  #     PORT: 5002
+  #     SQL_SERVER: sqlserver
+  #     SQL_PORT: 1433
+  #     SQL_DATABASE: CatalogDB
+  #     SQL_USER: sa
+  #     SQL_PASSWORD: ${MSSQL_SA_PASSWORD:-SoaChainStore@2026!}
+  #     SQL_ENCRYPT: "false"
+  #     SQL_TRUST_CERT: "true"
+  #   ports:
+  #     - "5002:5002"
+  #   depends_on:
+  #     sqlserver:
+  #       condition: service_healthy
+  #   networks:
+  #     - soa-network
+
+  # inventory-service:
+  #   build:
+  #     context: ./services/inventory-service
+  #     dockerfile: Dockerfile
+  #   container_name: soa-inventory-service
+  #   restart: unless-stopped
+  #   environment:
+  #     NODE_ENV: ${NODE_ENV:-development}
+  #     HOST: 0.0.0.0
+  #     PORT: 5003
+  #     SQL_SERVER: sqlserver
+  #     SQL_PORT: 1433
+  #     SQL_DATABASE: InventoryDB
+  #     SQL_USER: sa
+  #     SQL_PASSWORD: ${MSSQL_SA_PASSWORD:-SoaChainStore@2026!}
+  #     SQL_ENCRYPT: "false"
+  #     SQL_TRUST_CERT: "true"
+  #     CATALOG_SERVICE_URL: http://catalog-service:5002
+  #     INTERNAL_TIMEOUT_MS: 5000
+  #   ports:
+  #     - "5003:5003"
+  #   depends_on:
+  #     sqlserver:
+  #       condition: service_healthy
+  #   networks:
+  #     - soa-network
+
+  # order-service:
+  #   build:
+  #     context: ./services/order-service
+  #     dockerfile: Dockerfile
+  #   container_name: soa-order-service
+  #   restart: unless-stopped
+  #   environment:
+  #     NODE_ENV: ${NODE_ENV:-development}
+  #     HOST: 0.0.0.0
+  #     PORT: 5004
+  #     SQL_SERVER: sqlserver
+  #     SQL_PORT: 1433
+  #     SQL_DATABASE: OrderDB
+  #     SQL_USER: sa
+  #     SQL_PASSWORD: ${MSSQL_SA_PASSWORD:-SoaChainStore@2026!}
+  #     SQL_ENCRYPT: "false"
+  #     SQL_TRUST_CERT: "true"
+  #     RABBITMQ_URL: amqp://${RABBITMQ_USER:-soa_admin}:${RABBITMQ_PASS:-soa_rabbit_2026}@rabbitmq:5672
+  #     CATALOG_SERVICE_URL: http://catalog-service:5002
+  #     INVENTORY_SERVICE_URL: http://inventory-service:5003
+  #     LOYALTY_SERVICE_URL: http://loyalty-service:5005
+  #     INTERNAL_TIMEOUT_MS: 5000
+  #   ports:
+  #     - "5004:5004"
+  #   depends_on:
+  #     sqlserver:
+  #       condition: service_healthy
+  #     rabbitmq:
+  #       condition: service_healthy
+  #   networks:
+  #     - soa-network
+
+  # loyalty-service:
+  #   build:
+  #     context: ./services/loyalty-service
+  #     dockerfile: Dockerfile
+  #   container_name: soa-loyalty-service
+  #   restart: unless-stopped
+  #   environment:
+  #     NODE_ENV: ${NODE_ENV:-development}
+  #     HOST: 0.0.0.0
+  #     PORT: 5005
+  #     SQL_SERVER: sqlserver
+  #     SQL_PORT: 1433
+  #     SQL_DATABASE: LoyaltyDB
+  #     SQL_USER: sa
+  #     SQL_PASSWORD: ${MSSQL_SA_PASSWORD:-SoaChainStore@2026!}
+  #     SQL_ENCRYPT: "false"
+  #     SQL_TRUST_CERT: "true"
+  #     RABBITMQ_URL: amqp://${RABBITMQ_USER:-soa_admin}:${RABBITMQ_PASS:-soa_rabbit_2026}@rabbitmq:5672
+  #     ORDER_COMPLETED_TOPIC: order.completed
+  #   ports:
+  #     - "5005:5005"
+  #   depends_on:
+  #     sqlserver:
+  #       condition: service_healthy
+  #     rabbitmq:
+  #       condition: service_healthy
+  #   networks:
+  #     - soa-network
+
+  # integration-service:
+  #   build:
+  #     context: ./services/integration-service
+  #     dockerfile: Dockerfile
+  #   container_name: soa-integration-service
+  #   restart: unless-stopped
+  #   environment:
+  #     NODE_ENV: ${NODE_ENV:-development}
+  #     HOST: 0.0.0.0
+  #     PORT: 5006
+  #     SQL_SERVER: sqlserver
+  #     SQL_PORT: 1433
+  #     SQL_DATABASE: IntegrationDB
+  #     SQL_USER: sa
+  #     SQL_PASSWORD: ${MSSQL_SA_PASSWORD:-SoaChainStore@2026!}
+  #     SQL_ENCRYPT: "false"
+  #     SQL_TRUST_CERT: "true"
+  #     RABBITMQ_URL: amqp://${RABBITMQ_USER:-soa_admin}:${RABBITMQ_PASS:-soa_rabbit_2026}@rabbitmq:5672
+  #     ORDER_COMPLETED_TOPIC: order.completed
+  #     SOAP_NAMESPACE: http://chainstore.local/soap/invoice
+  #   ports:
+  #     - "5006:5006"
+  #   depends_on:
+  #     sqlserver:
+  #       condition: service_healthy
+  #     rabbitmq:
+  #       condition: service_healthy
+  #   networks:
+  #     - soa-network
+
+  # report-service:
+  #   build:
+  #     context: ./services/report-service
+  #     dockerfile: Dockerfile
+  #   container_name: soa-report-service
+  #   restart: unless-stopped
+  #   environment:
+  #     NODE_ENV: ${NODE_ENV:-development}
+  #     HOST: 0.0.0.0
+  #     PORT: 5007
+  #     REDIS_URL: redis://redis:6379
+  #     REPORT_CACHE_TTL_SECONDS: 180
+  #     REPORT_TIMEOUT_MS: 2000
+  #     REPORT_TIMEZONE: Asia/Ho_Chi_Minh
+  #     IDENTITY_SERVICE_URL: http://identity-service:5001
+  #     CATALOG_SERVICE_URL: http://catalog-service:5002
+  #     INVENTORY_SERVICE_URL: http://inventory-service:5003
+  #     ORDER_SERVICE_URL: http://order-service:5004
+  #   ports:
+  #     - "5007:5007"
+  #   depends_on:
+  #     redis:
+  #       condition: service_healthy
+  #   networks:
+  #     - soa-network
+

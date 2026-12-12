@@ -1,0 +1,25 @@
+{
+  "name": "identity-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SOA Identity Service (Port 5001) — Auth, JWT, Sessions, Users & Stores",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test",
+    "db:init": "node src/db/init.js",
+    "db:reset": "node src/db/init.js --reset"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "mssql": "^12.8.3",
+    "redis": "^4.7.0"
+  }
+}
+

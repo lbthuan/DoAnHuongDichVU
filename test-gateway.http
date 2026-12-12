@@ -1,0 +1,104 @@
+### ============================================================================
+### API Gateway E2E Flow Test (Port 5000)
+### Mở bằng VS Code extension "REST Client" hoặc JetBrains HTTP Client.
+### Đảm bảo đã chạy: docker compose up -d --build
+### ============================================================================
+
+@baseUrl = http://localhost:5000
+@cashierUsername = hoangnam
+@managerUsername = minhanh
+@password = 123456
+
+### 1. Kiểm tra sức khỏe API Gateway (Public - không cần token)
+GET {{baseUrl}}/health
+X-Client-Platform: web
+
+### 2a. Đăng nhập sai mật khẩu (Kiểm tra thông báo lỗi 401 chuẩn)
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+X-Client-Platform: web
+
+{
+  "username": "{{cashierUsername}}",
+  "password": "wrong-password"
+}
+
+### 2b. Đăng nhập Thu ngân (Cashier - chi nhánh b1, Web POS)
+# @name cashierLogin
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+X-Client-Platform: web
+
+{
+  "username": "{{cashierUsername}}",
+  "password": "{{password}}"
+}
+
+### 2c. Đăng nhập Quản lý (Manager - chi nhánh b1, Mobile App)
+# @name managerLogin
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+X-Client-Platform: mobile
+
+{
+  "username": "{{managerUsername}}",
+  "password": "{{password}}"
+}
+
+### 3. Lấy thông tin người dùng hiện tại (/me) - kèm thử giả mạo header X-User-Role: Admin
+GET {{baseUrl}}/api/v1/auth/me
+Authorization: Bearer {{cashierLogin.response.body.data.accessToken}}
+X-Client-Platform: web
+X-User-Role: Admin
+X-Store-Id: b3
+
+### 4. Web POS gửi Heartbeat duy trì trạng thái đang trong ca (Chỉ Cashier)
+POST {{baseUrl}}/api/v1/auth/heartbeat
+Content-Type: application/json
+Authorization: Bearer {{cashierLogin.response.body.data.accessToken}}
+X-Client-Platform: web
+
+{
+  "sessionId": "{{cashierLogin.response.body.data.sessionId}}"
+}
+
+### 5a. Manager xem danh sách Cashier đang trong ca tại chi nhánh b1 (200 OK)
+GET {{baseUrl}}/api/v1/stores/b1/staff/on-duty?page=1&size=20
+Authorization: Bearer {{managerLogin.response.body.data.accessToken}}
+X-Client-Platform: mobile
+
+### 5b. Manager cố truy cập chi nhánh b2 khác với X-Store-Id (403 Forbidden)
+GET {{baseUrl}}/api/v1/stores/b2/staff/on-duty
+Authorization: Bearer {{managerLogin.response.body.data.accessToken}}
+X-Client-Platform: mobile
+
+### 6. Cấp lại Access Token bằng Refresh Token (Public route)
+# @name refreshSession
+POST {{baseUrl}}/api/v1/auth/refresh
+Content-Type: application/json
+X-Client-Platform: web
+
+{
+  "refreshToken": "{{cashierLogin.response.body.data.refreshToken}}"
+}
+
+### 7. Đăng xuất, ghi logoutAt và thu hồi phiên + Access Token
+POST {{baseUrl}}/api/v1/auth/logout
+Content-Type: application/json
+Authorization: Bearer {{refreshSession.response.body.data.accessToken}}
+X-Client-Platform: web
+
+{
+  "sessionId": "{{refreshSession.response.body.data.sessionId}}",
+  "refreshToken": "{{refreshSession.response.body.data.refreshToken}}"
+}
+
+### 8. Kiểm tra Access Token cũ sau khi Logout phải bị chặn (401 TOKEN_REVOKED)
+GET {{baseUrl}}/api/v1/auth/me
+Authorization: Bearer {{refreshSession.response.body.data.accessToken}}
+X-Client-Platform: web
+
+### 9. Kiểm tra chặn endpoint nội bộ /internal/* từ bên ngoài (403 Forbidden)
+GET {{baseUrl}}/internal/stores
+Authorization: Bearer {{managerLogin.response.body.data.accessToken}}
+
