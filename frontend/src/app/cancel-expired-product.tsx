@@ -52,11 +52,15 @@ export default function CancelExpiredProductScreen() {
   const [images, setImages] = useState<EvidenceImage[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
-  /** Mã nháp: giữ nguyên khi mở lại từ danh sách nháp, mới thì tạo mới. */
-  const draftKey = useMemo(
-    () => (draftId ? draftId : `ed-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
-    [draftId]
+  /**
+   * Mã nháp: sinh đúng một lần cho mỗi lần mở màn hình. Nếu sinh lại mỗi lần
+   * render (Date.now/Math.random trong useMemo) thì cùng một phiếu có thể bị
+   * lưu thành nhiều bản nháp khác nhau.
+   */
+  const [generatedDraftKey] = useState(
+    () => `ed-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
   );
+  const draftKey = draftId || generatedDraftKey;
 
   // Mở từ danh sách nháp: điền lại số lượng và ghi chú đã lưu.
   useEffect(() => {

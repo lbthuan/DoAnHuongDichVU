@@ -21,18 +21,20 @@ export default function DisposalHistoryScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
 
+  // Chỉ phụ thuộc vào id chi nhánh (không phải cả object currentBranch) để useCallback
+  // giữ nguyên tham chiếu giữa các lần render — React Compiler mới giữ được memoization.
+  const branchId = currentBranch?.id;
+
   const load = useCallback(async () => {
     try {
-      setDisposals(
-        await inventoryService.getExpiredDisposals({ branchId: currentBranch?.id, limit: 100 })
-      );
+      setDisposals(await inventoryService.getExpiredDisposals({ branchId, limit: 100 }));
     } catch {
       // Không tải được lịch sử: giữ danh sách hiện có.
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [currentBranch?.id]);
+  }, [branchId]);
 
   useFocusEffect(
     useCallback(() => {

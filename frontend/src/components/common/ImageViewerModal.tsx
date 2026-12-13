@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Modal,
@@ -23,6 +23,10 @@ const MAX_SCALE = 4;
 /**
  * Xem ảnh toàn màn hình: chụm 2 ngón để phóng to, kéo để di chuyển khi đã phóng to,
  * bấm 2 lần để phóng to / thu về.
+ *
+ * Ghi chú kỹ thuật: Animated.Value và bộ xử lý cử chỉ chỉ được tạo MỘT LẦN cho mỗi lần
+ * mount (Animated.Value trong useState lazy init, gesture dựng trong useEffect), nên mỗi
+ * lần render không tạo lại object và không đọc ref trong lúc render.
  */
 export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({
   visible,
@@ -31,115 +35,140 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({
   onClose,
 }) => {
   const { width, height } = useWindowDimensions();
-  const scale = useRef(new Animated.Value(1)).current;
-  const translateX = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(0)).current;
-  const scaleValue = useRef(1);
-  const startScale = useRef(1);
-  const startX = useRef(0);
-  const startY = useRef(0);
-  const offsetX = useRef(0);
-  const offsetY = useRef(0);
 
-  const reset = () => {
-    scaleValue.current = 1;
-    offsetX.current = 0;
-    offsetY.current = 0;
-    scale.setValue(1);
-    translateX.setValue(0);
-    translateY.setValue(0);
-  };
+  const [animated] = useState(() => ({
+    scale: new Animated.Value(1),
+    translateX: new Animated.Value(0),
+    translateY: new Animated.Value(0),
+  }));
+  const { scale, translateX, translateY } = animated;
+
+  /** Trạng thái cử chỉ: đổi liên tục khi kéo/chụm nên giữ ngoài state để không re-render. */
+  const gestureState = useRef({
+    scale: 1,
+    startScale: 1,
+    startX: 0,
+    startY: 0,
+    offsetX: 0,
+    offsetY: 0,
+  });
+
+  /** Hàm reset do effect dựng cử chỉ tạo ra, để effect "mở modal" gọi lại. */
+  const resetRef = useRef<() => void>(() => undefined);
+  const [composedGesture, setComposedGesture] = useState<ReturnType<typeof Gesture.Race> | null>(
+    null
+  );
 
   useEffect(() => {
-    if (visible) reset();
+    const state = gestureState.current;
+
+    const reset = () => {
+      state.scale = 1;
+      state.offsetX = 0;
+      state.offsetY = 0;
+      scale.setValue(1);
+      translateX.setValue(0);
+      translateY.setValue(0);
+    };
+    resetRef.current = reset;
+
+    const clampOffset = (value: number, max: number) => Math.min(max, Math.max(-max, value));
+
+    const pinch = Gesture.Pinch()
+      .runOnJS(true)
+      .onStart(() => {
+        state.startScale = state.scale;
+      })
+      .onUpdate((event) => {
+        const next = Math.min(MAX_SCALE, Math.max(1, state.startScale * event.scale));
+        state.scale = next;
+        scale.setValue(next);
+      })
+      .onEnd(() => {
+        if (state.scale <= 1.05) reset();
+      });
+
+    const pan = Gesture.Pan()
+      .runOnJS(true)
+      .onStart(() => {
+        state.startX = state.offsetX;
+        state.startY = state.offsetY;
+      })
+      .onUpdate((event) => {
+        if (state.scale <= 1) return;
+        const maxX = ((state.scale - 1) * width) / 2;
+        const maxY = ((state.scale - 1) * height) / 2;
+        state.offsetX = clampOffset(state.startX + event.translationX, maxX);
+        state.offsetY = clampOffset(state.startY + event.translationY, maxY);
+        translateX.setValue(state.offsetX);
+        translateY.setValue(state.offsetY);
+      });
+
+    const doubleTap = Gesture.Tap()
+      .numberOfTaps(2)
+      .runOnJS(true)
+      .onEnd(() => {
+        if (state.scale > 1) {
+          reset();
+        } else {
+          state.scale = 2;
+          scale.setValue(2);
+        }
+      });
+
+    setComposedGesture(Gesture.Race(doubleTap, Gesture.Simultaneous(pinch, pan)));
+
+    return () => {
+      resetRef.current = () => undefined;
+    };
+  }, [scale, translateX, translateY, width, height]);
+
+  // Mỗi lần mở ảnh: đưa ảnh về trạng thái chưa phóng to.
+  useEffect(() => {
+    if (!visible) return;
+    resetRef.current();
   }, [visible]);
-
-  const clampOffset = (value: number, max: number) => Math.min(max, Math.max(-max, value));
-
-  const pinch = Gesture.Pinch()
-    .runOnJS(true)
-    .onStart(() => {
-      startScale.current = scaleValue.current;
-    })
-    .onUpdate((event) => {
-      const next = Math.min(MAX_SCALE, Math.max(1, startScale.current * event.scale));
-      scaleValue.current = next;
-      scale.setValue(next);
-    })
-    .onEnd(() => {
-      if (scaleValue.current <= 1.05) {
-        reset();
-      }
-    });
-
-  const pan = Gesture.Pan()
-    .runOnJS(true)
-    .onStart(() => {
-      startX.current = offsetX.current;
-      startY.current = offsetY.current;
-    })
-    .onUpdate((event) => {
-      if (scaleValue.current <= 1) return;
-      const maxX = ((scaleValue.current - 1) * width) / 2;
-      const maxY = ((scaleValue.current - 1) * height) / 2;
-      offsetX.current = clampOffset(startX.current + event.translationX, maxX);
-      offsetY.current = clampOffset(startY.current + event.translationY, maxY);
-      translateX.setValue(offsetX.current);
-      translateY.setValue(offsetY.current);
-    });
-
-  const doubleTap = Gesture.Tap()
-    .numberOfTaps(2)
-    .runOnJS(true)
-    .onEnd(() => {
-      if (scaleValue.current > 1) {
-        reset();
-      } else {
-        scaleValue.current = 2;
-        scale.setValue(2);
-      }
-    });
-
-  const gesture = Gesture.Race(doubleTap, Gesture.Simultaneous(pinch, pan));
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <GestureHandlerRootView style={styles.root}>
-      <View style={styles.backdrop}>
-        <GestureDetector gesture={gesture}>
-          <View style={styles.stage}>
-            {!!uri && (
-              <Animated.Image
-                source={{ uri }}
-                style={[
-                  styles.image,
-                  { transform: [{ translateX }, { translateY }, { scale }] },
-                ]}
-                resizeMode="contain"
-              />
+        <View style={styles.backdrop}>
+          {composedGesture && (
+            <GestureDetector gesture={composedGesture}>
+              <View style={styles.stage}>
+                {!!uri && (
+                  <Animated.Image
+                    source={{ uri }}
+                    style={[
+                      styles.image,
+                      { transform: [{ translateX }, { translateY }, { scale }] },
+                    ]}
+                    resizeMode="contain"
+                  />
+                )}
+              </View>
+            </GestureDetector>
+          )}
+
+          <View style={styles.topBar} pointerEvents="box-none">
+            <TouchableOpacity
+              style={styles.closeBtn}
+              activeOpacity={0.8}
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Đóng ảnh"
+            >
+              <Ionicons name="close" size={24} color="#FFFFFF" />
+            </TouchableOpacity>
+            {!!title && (
+              <Text style={styles.title} numberOfLines={1}>
+                {title}
+              </Text>
             )}
           </View>
-        </GestureDetector>
 
-        <View style={styles.topBar} pointerEvents="box-none">
-          <TouchableOpacity
-            style={styles.closeBtn}
-            activeOpacity={0.8}
-            onPress={onClose}
-            accessibilityRole="button"
-            accessibilityLabel="Đóng ảnh"
-          >
-            <Ionicons name="close" size={24} color="#FFFFFF" />
-          </TouchableOpacity>
-          {!!title && (
-            <Text style={styles.title} numberOfLines={1}>
-              {title}
-            </Text>
-          )}
+          <Text style={styles.hint}>Chụm 2 ngón hoặc bấm 2 lần để phóng to</Text>
         </View>
-
-        <Text style={styles.hint}>Chụm 2 ngón hoặc bấm 2 lần để phóng to</Text>
-      </View>
       </GestureHandlerRootView>
     </Modal>
   );

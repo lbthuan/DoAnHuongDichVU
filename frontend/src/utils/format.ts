@@ -13,7 +13,13 @@ export const formatCompactCurrency = (value: number): string => {
     return `${(value / 1_000_000).toFixed(1).replace('.', ',')} tr`;
   }
   if (Math.abs(value) >= 1_000) {
-    return `${Math.round(value / 1_000)}k`;
+    const thousands = Math.round(value / 1_000);
+    // 999.950đ làm tròn thành 1000 nghìn: phải hiển thị "1 tr", không phải "1000k"
+    if (Math.abs(thousands) >= 1_000) {
+      const millions = (thousands / 1_000).toFixed(1).replace('.', ',').replace(',0', '');
+      return `${millions} tr`;
+    }
+    return `${thousands}k`;
   }
   return `${Math.round(value)}đ`;
 };

@@ -13,8 +13,9 @@ import { QuickActions } from '../../components/dashboard/QuickActions';
 import { WeeklyChartCard } from '../../components/dashboard/WeeklyChartCard';
 import { LowStockAlertCard } from '../../components/dashboard/LowStockAlertCard';
 import { RecentOrdersSection } from '../../components/dashboard/RecentOrdersSection';
+import { OrderDetailModal } from '../../components/orders/OrderDetailModal';
 import { MOCK_ORDER_COUNT_DELTA, MOCK_OVERVIEWS } from '../../services/mockData';
-import { DailyOverview, TopProduct } from '../../types';
+import { DailyOverview, Order, TopProduct } from '../../types';
 import { dashboardService, USE_MOCK } from '../../services/api';
 import type { SevenDayPoint } from '../../services/api/dashboardService';
 import { TopProductsCard } from '../../components/dashboard/TopProductsCard';
@@ -52,6 +53,7 @@ export default function OverviewScreen() {
     currentBranch,
     currentUser,
     orders,
+    cancelOrder,
     refreshAll,
     isAuthenticated,
     can,
@@ -72,6 +74,7 @@ export default function OverviewScreen() {
       ? branchSelection.reportBranchId
       : currentBranch.id;
   const [refreshing, setRefreshing] = useState(false);
+  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
   const selectReportBranch = useCallback(
     (branchId: string) =>
@@ -261,10 +264,29 @@ export default function OverviewScreen() {
           <RecentOrdersSection
             orders={recentOrders}
             onViewAll={() => router.push('/(tabs)/orders' as any)}
-            onSelectOrder={() => router.push('/(tabs)/orders' as any)}
+            onSelectOrder={(order) => setSelectedOrder(order)}
           />
         )}
       </ScrollView>
+
+      <OrderDetailModal
+        order={selectedOrder}
+        onClose={() => setSelectedOrder(null)}
+        cancelDisabled={!can('orders')}
+        onCancelOrder={async (orderId, reason) => {
+          try {
+            await cancelOrder(orderId, reason);
+            setSelectedOrder((prev) =>
+              prev && prev.id === orderId
+                ? { ...prev, status: 'CANCELLED', cancelReason: reason }
+                : prev
+            );
+            await refreshAll();
+          } catch {
+            // Lỗi đã được ToastContext hiển thị
+          }
+        }}
+      />
     </SafeAreaView>
   );
 }

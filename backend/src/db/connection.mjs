@@ -60,25 +60,33 @@ export const getPool = () => {
  *   db.get(sql, ...params)  → dòng đầu hoặc null
  *   db.run(sql, ...params)  → { changes }
  */
-const createClient = (requestFactory) => ({
-  async query(text, values = []) {
+export const createClient = (requestFactory) => {
+  // Không dùng `this` trong các hàm dưới đây: repository hay truyền `db` đi tiếp
+  // (vd: notify(db, ...)), nếu tách hàm ra khỏi object thì `this` sẽ mất và gây
+  // lỗi "db.all is not a function".
+  const query = async (text, values = []) => {
     const request = await requestFactory();
     values.forEach((value, index) => request.input(`p${index}`, normalizeValue(value)));
     return request.query(bindPlaceholders(text));
-  },
-  async all(text, ...values) {
-    const result = await this.query(text, values);
+  };
+
+  const all = async (text, ...values) => {
+    const result = await query(text, values);
     return result.recordset ?? [];
-  },
-  async get(text, ...values) {
-    const rows = await this.all(text, ...values);
+  };
+
+  const get = async (text, ...values) => {
+    const rows = await all(text, ...values);
     return rows[0] ?? null;
-  },
-  async run(text, ...values) {
-    const result = await this.query(text, values);
+  };
+
+  const run = async (text, ...values) => {
+    const result = await query(text, values);
     return { changes: result.rowsAffected?.[0] ?? 0 };
-  },
-});
+  };
+
+  return { query, all, get, run };
+};
 
 let database = null;
 

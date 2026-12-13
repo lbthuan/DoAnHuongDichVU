@@ -12,26 +12,38 @@ const employee = {
   branchIds: ['branch-1'],
 };
 
-const priceDb = (pricingEnabled) => ({
-  async get(sql) {
-    if (sql.includes('staff_permissions')) return { enabled: pricingEnabled ? 1 : 0 };
-    if (sql.includes('FROM products')) {
-      return {
-        sku: 'SP-001',
-        name: 'Sản phẩm',
-        category: 'Khác',
-        unit: 'cái',
-        price: 1000,
-        min_threshold: 10,
-        image_file: 'sp-001.jpg',
-      };
-    }
-    return null;
-  },
-  async run() {
-    return { changes: 1 };
-  },
-});
+const priceDb = (pricingEnabled) => {
+  const runs = [];
+  return {
+    runs,
+    async all(sql) {
+      if (sql.includes('FROM branches')) {
+        return [{ id: 'branch-1', name: 'Chi nhánh 1', address: 'Q1', is_main_branch: 1 }];
+      }
+      if (sql.includes('FROM accounts')) return [{ user_id: 'acc-1' }];
+      return [];
+    },
+    async get(sql) {
+      if (sql.includes('staff_permissions')) return { enabled: pricingEnabled ? 1 : 0 };
+      if (sql.includes('FROM products')) {
+        return {
+          sku: 'SP-001',
+          name: 'Sản phẩm',
+          category: 'Khác',
+          unit: 'cái',
+          price: 1000,
+          min_threshold: 10,
+          image_file: 'sp-001.jpg',
+        };
+      }
+      return null;
+    },
+    async run(sql, ...params) {
+      runs.push({ sql, params });
+      return { changes: 1 };
+    },
+  };
+};
 
 test('non-admin employees cannot change another employee permissions', async () => {
   await assert.rejects(
@@ -89,4 +101,18 @@ test('Staff inventory responses omit sale price but keep import price', async ()
   assert.equal('price' in result.data[0], false);
   // Giá nhập của từng lần nhập không phải dữ liệu mật: mọi tài khoản xem được.
   assert.equal(result.data[0].lastImportPrice, 1500);
+});
+
+test('Đổi giá bán tạo thông báo PRICE_UPDATE cho nhân viên các chi nhánh', async () => {
+  const db = priceDb(true);
+  const result = await setPrice(db, employee, 'SP-001', { price: 2500 });
+  assert.equal(result.data.price, 2500);
+
+  const insert = db.runs.find((call) => call.sql.includes('INSERT INTO notifications'));
+  assert.ok(insert, 'phải có lệnh INSERT INTO notifications');
+  assert.ok(insert.params.includes('PRICE_UPDATE'), 'thông báo phải có type PRICE_UPDATE');
+  assert.ok(
+    insert.params.some((value) => typeof value === 'string' && value.includes('1.000đ → 2.500đ')),
+    'nội dung thông báo phải nêu giá cũ → giá mới'
+  );
 });
