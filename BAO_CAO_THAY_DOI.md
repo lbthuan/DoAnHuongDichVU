@@ -27,6 +27,17 @@ Ngày: 13/12/2026 · Nhánh: `main` · Phạm vi: các thay đổi từ commit `
   - *Nháp phiếu nhập*: phiếu làm dở, nhãn "Chưa nhập kho", nhập tiếp hoặc huỷ.
 - Đã kiểm tra thật: tạo phiếu 7 → tồn 7; sửa 9 → tồn 9; sửa 4 → tồn 4; số lượng 0 bị từ chối; lô hạn dùng đi theo đúng.
 
+## 3b. Hủy hàng hết hạn (dọn kho)
+
+- Màn Hủy hàng hết hạn nối với `POST /api/inventory/expired-disposals`: gửi chi nhánh, SKU, số lượng cần hủy và 1–5 ảnh minh chứng dạng base64. **Không cần chọn lô.**
+- Server chặn số lượng vượt tồn kho nên tồn không bao giờ âm, rồi tự trừ các lô còn hàng (lô quá hạn trước, rồi hạn gần nhất); tồn cũ không thuộc lô nào vẫn hủy được. Bản ghi hủy để `lot_id`/`expiry_date` trống khi không dùng lô cụ thể (hai cột này nay cho phép NULL).
+- Có hộp xác nhận trước khi ghi. Sau khi lưu: trừ tồn kho, tải lại danh sách, gửi thông báo `EXPIRED_DISPOSAL` cho nhân viên chi nhánh và Admin.
+- **Lịch sử hủy hàng** (`/disposal-history`): danh sách phiếu đã hủy của chi nhánh, tìm theo mã phiếu/tên hàng/SKU, xem ảnh minh chứng của từng phiếu (`/disposal-evidence`).
+- **Nháp hủy hàng** (`/disposal-drafts`): lưu theo tài khoản trên server (`expired_disposal_drafts`), còn sau khi đăng xuất; bấm "Làm tiếp" để mở lại số lượng và ghi chú, hoặc xoá nháp. Thoát giữa chừng tự lưu nháp; ghi phiếu hủy xong thì nháp tự xoá. Ảnh minh chứng không lưu trong nháp, phải thêm lại.
+- Hai lối vào "Lịch sử hủy" và "Nháp hủy (n)" nằm ở tab Tồn kho, ngay dưới thẻ tổng quan.
+- Đã kiểm tra thật API nháp: lưu nháp `200` (kèm tên hàng, chi nhánh), danh sách trả đúng, tài khoản khác không thấy nháp của nhau, xoá `200`; số lượng 0 bị từ chối `400`.
+- Đã kiểm tra thật: tồn 10 có lô 10, hủy 4 → tồn 6 và lô 6; tồn 5 không có lô, hủy 2 → tồn 3, không lỗi; hủy 50 khi tồn 10 bị từ chối `409`; thiếu ảnh bị từ chối `400`; phiếu `HHH-…` có trong lịch sử hủy.
+
 ## 4. Xác nhận các thao tác quan trọng
 
 Có hộp thoại xác nhận trước khi: đồng bộ giá bán, lưu/cập nhật phiếu nhập, nhận hàng hoặc huỷ phiếu kho, tạo phiếu chuyển kho, tạo nhân viên, lưu phân quyền, mở khoá tài khoản, xoá nhân viên, huỷ nháp.
@@ -49,7 +60,6 @@ Có hộp thoại xác nhận trước khi: đồng bộ giá bán, lưu/cập n
 
 ## 7. Chưa làm / giới hạn
 
-- **Dọn kho (huỷ hàng hết hạn)**: nút xác nhận chưa gọi API. Backend đã có `POST /api/inventory/expired-disposals` (cần `lotId` và ảnh base64) nhưng app chưa nối.
 - **Xoá sản phẩm**: chưa có API và chưa có màn hình.
 - **Giao diện**: các màn mới (chọn thông báo, lịch sử nháp, hộp thoại xác nhận) mới qua typecheck, chưa được duyệt bằng mắt trên thiết bị.
 - **Điện thoại trong LAN**: cần mở firewall cổng 5000 và giữ `HOST=0.0.0.0`.

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Image,
@@ -18,31 +18,84 @@ import * as ImagePicker from 'expo-image-picker';
 import { Colors } from '../constants/Colors';
 import { productImage } from '../constants/productImages';
 import { useApp } from '../context/AppContext';
+import { inventoryService } from '../services/api/inventoryService';
 
-type EvidenceImage = { uri: string; name?: string; mimeType?: string };
+/** Ảnh minh chứng kèm base64 để gửi lên server. */
+type EvidenceImage = {
+  uri: string;
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+};
+
+const extensionOf = (mimeType: string): string => {
+  if (mimeType === 'image/png') return 'png';
+  if (mimeType === 'image/webp') return 'webp';
+  return 'jpg';
+};
 
 export default function CancelExpiredProductScreen() {
-  const { sku = '', branchId = '' } = useLocalSearchParams<{ sku: string; branchId: string }>();
-  const { inventory, allBranches } = useApp();
+  const {
+    sku = '',
+    branchId = '',
+    draftId = '',
+  } = useLocalSearchParams<{ sku: string; branchId: string; draftId?: string }>();
+  const { inventory, allBranches, refreshAll } = useApp();
   const item = useMemo(
     () => inventory.find((row) => row.sku === sku && row.branchId === branchId),
     [inventory, sku, branchId]
   );
   const branchName = allBranches.find((branch) => branch.id === branchId)?.name ?? 'Chi nhánh';
+
   const [quantity, setQuantity] = useState('1');
   const [note, setNote] = useState('');
   const [images, setImages] = useState<EvidenceImage[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  /** Mã nháp: giữ nguyên khi mở lại từ danh sách nháp, mới thì tạo mới. */
+  const draftKey = useMemo(
+    () => (draftId ? draftId : `ed-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
+    [draftId]
+  );
+
+  // Mở từ danh sách nháp: điền lại số lượng và ghi chú đã lưu.
+  useEffect(() => {
+    if (!draftId) return;
+    let active = true;
+    void (async () => {
+      try {
+        const drafts = await inventoryService.getDisposalDrafts();
+        const draft = drafts.find((row) => row.id === draftId);
+        if (!active || !draft) return;
+        setQuantity(String(draft.quantity));
+        setNote(draft.note ?? '');
+      } catch {
+        // Không đọc được nháp: giữ form trống.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [draftId]);
+
+  const maxQuantity = item?.currentStock ?? 0;
   const numericQuantity = Number(quantity);
-  const validQuantity = Number.isInteger(numericQuantity) && numericQuantity > 0 && numericQuantity <= (item?.currentStock ?? 0);
+  const validQuantity =
+    Number.isInteger(numericQuantity) && numericQuantity > 0 && numericQuantity <= maxQuantity;
+  const canSubmit = !!item && validQuantity && images.length > 0 && !submitting;
 
   const addImages = (assets: ImagePicker.ImagePickerAsset[]) => {
     setImages((current) => [
       ...current,
-      ...assets.slice(0, 5 - current.length).map((asset) => ({
-        uri: asset.uri,
-        name: asset.fileName ?? undefined,
-        mimeType: asset.mimeType ?? undefined,
-      })),
+      ...assets.slice(0, 5 - current.length).map((asset, index) => {
+        const mimeType = asset.mimeType ?? 'image/jpeg';
+        return {
+          uri: asset.uri,
+          mimeType,
+          name: asset.fileName ?? `minh-chung-${Date.now()}-${index + 1}.${extensionOf(mimeType)}`,
+          dataBase64: asset.base64 ?? '',
+        };
+      }),
     ]);
   };
 
@@ -52,7 +105,11 @@ export default function CancelExpiredProductScreen() {
       Alert.alert('Cần quyền camera', 'Cho phép ứng dụng dùng camera để chụp ảnh chứng minh.');
       return;
     }
-    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8 });
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'],
+      quality: 0.8,
+      base64: true,
+    });
     if (!result.canceled) addImages(result.assets);
   };
 
@@ -62,21 +119,97 @@ export default function CancelExpiredProductScreen() {
       Alert.alert('Cần quyền thư viện ảnh', 'Cho phép ứng dụng truy cập ảnh để đính kèm chứng minh.');
       return;
     }
-    const remaining = 5 - images.length;
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsMultipleSelection: true,
-      selectionLimit: remaining,
+      selectionLimit: 5 - images.length,
       quality: 0.8,
+      base64: true,
     });
     if (!result.canceled) addImages(result.assets);
   };
 
+  const submit = async () => {
+    setSubmitting(true);
+    try {
+      const res = await inventoryService.createExpiredDisposal({
+        branchId,
+        sku,
+        quantity: numericQuantity,
+        note: note.trim() || undefined,
+        evidence: images.map((image) => ({
+          fileName: image.name,
+          mimeType: image.mimeType,
+          dataBase64: image.dataBase64,
+        })),
+      });
+      void inventoryService.removeDisposalDraft(draftKey).catch(() => undefined);
+      await refreshAll();
+      Alert.alert('Đã ghi nhận hủy hàng', res.message ?? `Đã tạo phiếu ${res.code}.`, [
+        { text: 'Xong', onPress: () => router.back() },
+      ]);
+    } catch (error) {
+      Alert.alert(
+        'Chưa ghi nhận được',
+        error instanceof Error ? error.message : 'Vui lòng kiểm tra kết nối và thử lại.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  /** Lưu nháp trên server: chỉ số lượng và ghi chú, ảnh phải thêm lại khi làm tiếp. */
+  const persistDraft = async (): Promise<boolean> => {
+    if (!item || !validQuantity) return false;
+    try {
+      await inventoryService.saveDisposalDraft(draftKey, {
+        branchId,
+        sku,
+        quantity: numericQuantity,
+        note: note.trim() || undefined,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const saveDraftManually = async () => {
+    setSavingDraft(true);
+    const saved = await persistDraft();
+    setSavingDraft(false);
+    if (!saved) {
+      Alert.alert('Chưa lưu được nháp', 'Vui lòng kiểm tra kết nối và thử lại.');
+      return;
+    }
+    Alert.alert('Đã lưu nháp hủy hàng', 'Mở "Nháp hủy hàng" ở màn Tồn kho để làm tiếp. Ảnh minh chứng cần thêm lại.', [
+      { text: 'Xong', onPress: () => router.back() },
+    ]);
+  };
+
+  /** Thoát giữa chừng: giữ lại số lượng đã nhập thành nháp. */
+  const handleBack = async () => {
+    if (!submitting && item && validQuantity) await persistDraft();
+    router.back();
+  };
+
   const confirm = () => {
     if (!item) return Alert.alert('Không tìm thấy sản phẩm', 'Vui lòng quay lại danh sách và thử lại.');
-    if (!validQuantity) return Alert.alert('Số lượng chưa hợp lệ', `Nhập số lượng từ 1 đến ${item.currentStock} ${item.unit}.`);
+    if (!validQuantity) {
+      return Alert.alert('Số lượng chưa hợp lệ', `Nhập số lượng từ 1 đến ${maxQuantity} ${item.unit}.`);
+    }
     if (!images.length) return Alert.alert('Thiếu ảnh chứng minh', 'Vui lòng thêm ít nhất 1 ảnh trước khi xác nhận.');
-    Alert.alert('Chưa thể ghi nhận', 'Giao diện đã sẵn sàng, nhưng backend hiện chưa có API lưu phiếu hủy và ảnh chứng minh.');
+    if (images.some((image) => !image.dataBase64)) {
+      return Alert.alert('Chưa đọc được ảnh', 'Vui lòng xoá ảnh vừa thêm và chụp/chọn lại.');
+    }
+    Alert.alert(
+      'Ghi nhận hủy hàng?',
+      `${item.name} (${item.sku}) · ${branchName}\nHủy ${numericQuantity} ${item.unit}, còn lại ${maxQuantity - numericQuantity} ${item.unit}\n${images.length} ảnh minh chứng\nTồn kho sẽ trừ ngay và không thể hoàn tác.`,
+      [
+        { text: 'Kiểm tra lại', style: 'cancel' },
+        { text: 'Hủy hàng', style: 'destructive', onPress: () => void submit() },
+      ]
+    );
   };
 
   const imageSource = item ? productImage(item.sku) : null;
@@ -85,7 +218,7 @@ export default function CancelExpiredProductScreen() {
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={styles.safe} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.header}>
-          <TouchableOpacity style={styles.backButton} onPress={() => router.back()} accessibilityLabel="Quay lại">
+          <TouchableOpacity style={styles.backButton} onPress={() => void handleBack()} accessibilityLabel="Quay lại">
             <Ionicons name="chevron-back" size={20} color={Colors.textPrimary} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Hủy hàng hết hạn</Text>
@@ -109,7 +242,7 @@ export default function CancelExpiredProductScreen() {
 
           <View style={styles.sectionHeader}>
             <Text style={styles.label}>Số lượng hủy <Text style={styles.required}>*</Text></Text>
-            <Text style={styles.stockHint}>Tồn {item?.currentStock ?? 0} {item?.unit ?? ''}</Text>
+            <Text style={styles.stockHint}>Tồn {maxQuantity} {item?.unit ?? ''}</Text>
           </View>
           <View style={[styles.quantityBox, !!quantity && !validQuantity && styles.invalidBox]}>
             <TextInput
@@ -121,7 +254,9 @@ export default function CancelExpiredProductScreen() {
             />
             <Text style={styles.unit}>{item?.unit ?? 'Đơn vị'}</Text>
           </View>
-          <Text style={styles.helper}>Nhập số lượng thực tế cần hủy, tối đa {item?.currentStock ?? 0} {item?.unit ?? ''}.</Text>
+          <Text style={styles.helper}>
+            Nhập số lượng cần hủy, tối đa {maxQuantity} {item?.unit ?? ''}. Hệ thống tự trừ hàng, không để âm tồn kho.
+          </Text>
 
           <View style={styles.sectionHeader}>
             <Text style={styles.label}>Ảnh minh chứng <Text style={styles.required}>*</Text></Text>
@@ -141,7 +276,7 @@ export default function CancelExpiredProductScreen() {
               </ScrollView>
             )}
             <Ionicons name="add" size={22} color={Colors.primary} />
-            <Text style={styles.addTitle}>{images.length ? 'Thêm ảnh minh chứng' : 'Thêm ảnh minh chứng'}</Text>
+            <Text style={styles.addTitle}>Thêm ảnh minh chứng</Text>
             <View style={styles.photoActions}>
               <TouchableOpacity style={styles.photoButton} onPress={() => void takePhoto()} disabled={images.length >= 5}>
                 <Ionicons name="camera-outline" size={16} color={Colors.primary} />
@@ -153,7 +288,7 @@ export default function CancelExpiredProductScreen() {
               </TouchableOpacity>
             </View>
           </View>
-          <Text style={styles.helper}>Chụp rõ sản phẩm và hạn sử dụng. JPG, PNG · Tối đa 5 ảnh, 10 MB/ảnh.</Text>
+          <Text style={styles.helper}>Chụp rõ sản phẩm và hạn sử dụng. JPG, PNG, WebP · Tối đa 5 ảnh, 10 MB/ảnh.</Text>
 
           <Text style={[styles.label, styles.noteLabel]}>Ghi chú (không bắt buộc)</Text>
           <TextInput value={note} onChangeText={setNote} placeholder="Nhập ghi chú về tình trạng sản phẩm..." placeholderTextColor={Colors.textMuted} multiline style={styles.noteInput} />
@@ -163,11 +298,27 @@ export default function CancelExpiredProductScreen() {
           </View>
         </ScrollView>
         <View style={styles.footer}>
-          <Text style={styles.footerHint}>Cần ít nhất 1 ảnh minh chứng để xác nhận.</Text>
-          <TouchableOpacity style={[styles.submitButton, (!validQuantity || !images.length) && styles.submitDisabled]} onPress={confirm}>
-            <Text style={styles.submitText}>Xác nhận hủy hàng</Text>
+          <Text style={styles.footerHint}>
+            {validQuantity
+              ? `Còn lại sau khi hủy: ${maxQuantity - numericQuantity} ${item?.unit ?? ''}`
+              : 'Cần ít nhất 1 ảnh minh chứng để xác nhận.'}
+          </Text>
+          <TouchableOpacity
+            style={[styles.submitButton, !canSubmit && styles.submitDisabled]}
+            onPress={confirm}
+            disabled={!canSubmit}
+          >
+            <Text style={styles.submitText}>{submitting ? 'Đang ghi nhận…' : 'Xác nhận hủy hàng'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.cancelButton} onPress={() => router.back()}>
+          <TouchableOpacity
+            style={styles.draftButton}
+            onPress={() => void saveDraftManually()}
+            disabled={!validQuantity || submitting || savingDraft}
+          >
+            <Ionicons name="bookmark-outline" size={14} color="#26704F" />
+            <Text style={styles.draftText}>{savingDraft ? 'Đang lưu nháp…' : 'Lưu nháp làm tiếp'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.cancelButton} onPress={() => void handleBack()} disabled={submitting}>
             <Text style={styles.cancelText}>Quay lại</Text>
           </TouchableOpacity>
         </View>
@@ -219,6 +370,8 @@ const styles = StyleSheet.create({
   submitButton: { height: 42, borderRadius: 10, backgroundColor: '#20724F', alignItems: 'center', justifyContent: 'center' },
   submitDisabled: { backgroundColor: '#AEBBB2' },
   submitText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  draftButton: { height: 38, marginTop: 6, borderRadius: 10, borderWidth: 1, borderColor: '#BCD0C1', flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
+  draftText: { color: '#26704F', fontSize: 11, fontWeight: '700' },
   cancelButton: { height: 36, alignItems: 'center', justifyContent: 'center' },
   cancelText: { color: '#26704F', fontSize: 11, fontWeight: '700' },
 });

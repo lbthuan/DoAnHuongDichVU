@@ -36,6 +36,68 @@ export interface SubmitPurchaseInput {
 
 export type CreateTransferInput = Omit<StockTransferNote, 'id' | 'createdAt'>;
 
+/** Lô hàng còn tồn của một SKU tại một chi nhánh. */
+export interface ExpiryLot {
+  id: string;
+  branchId: string;
+  sku: string;
+  productName: string;
+  unit: string;
+  branchName: string;
+  sourceTransferId?: string | null;
+  sourceReceiptCode?: string | null;
+  remainingQuantity: number;
+  expiryDate?: string;
+}
+
+/** Phiếu hủy hàng hết hạn đã ghi nhận. */
+export interface ExpiredDisposal {
+  id: string;
+  code: string;
+  branchId: string;
+  branchName: string;
+  lotId?: string | null;
+  sku: string;
+  productName: string;
+  quantity: number;
+  unit: string;
+  expiryDate?: string;
+  reason: string;
+  note?: string;
+  createdByName: string;
+  createdAt: string;
+  evidenceCount: number;
+}
+
+/** Ảnh minh chứng của một phiếu hủy hàng. */
+export interface DisposalEvidence {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  dataBase64: string;
+  createdAt: string;
+}
+
+/** Nháp phiếu hủy hàng (chưa trừ tồn kho, ảnh phải thêm lại khi làm tiếp). */
+export interface DisposalDraft {
+  id: string;
+  branchId: string;
+  branchName: string;
+  sku: string;
+  productName: string;
+  unit: string;
+  quantity: number;
+  note?: string;
+  updatedAt: string;
+}
+
+/** Ảnh minh chứng gửi kèm phiếu hủy hàng hết hạn (base64, không có tiền tố data:). */
+export interface DisposalEvidenceInput {
+  fileName: string;
+  mimeType: string;
+  dataBase64: string;
+}
+
 /** Sửa phiếu nhập đã lưu: chỉ đổi số lượng/giá của đúng các mặt hàng đã có. */
 export interface UpdatePurchaseReceiptInput {
   receiverName?: string;
@@ -179,6 +241,88 @@ export const inventoryService = {
       }
     );
     return { note: data, message };
+  },
+
+  async getExpiryLots(params: {
+    branchId: string;
+    sku: string;
+    status?: 'ALL' | 'EXPIRED' | 'UPCOMING';
+  }): Promise<ExpiryLot[]> {
+    if (USE_MOCK) return [];
+    const { data } = await requestJson<ExpiryLot[]>(SERVICE_URLS.INVENTORY, '/api/inventory/expiry-lots', {
+      params: { branchId: params.branchId, sku: params.sku, status: params.status ?? 'EXPIRED' },
+    });
+    return data;
+  },
+
+  async createExpiredDisposal(input: {
+    branchId: string;
+    sku: string;
+    /** Không bắt buộc: bỏ trống thì server tự trừ các lô còn hàng, không để âm. */
+    lotId?: string;
+    quantity: number;
+    note?: string;
+    evidence: DisposalEvidenceInput[];
+  }): Promise<{ code: string; message?: string }> {
+    if (USE_MOCK) return { code: 'HHH-MOCK' };
+    const { data, message } = await requestJson<{ code: string }>(
+      SERVICE_URLS.INVENTORY,
+      '/api/inventory/expired-disposals',
+      { method: 'POST', body: input }
+    );
+    return { code: data.code, message };
+  },
+
+  async getExpiredDisposals(params: { branchId?: string; limit?: number }): Promise<ExpiredDisposal[]> {
+    if (USE_MOCK) return [];
+    const { data } = await requestJson<{ items?: ExpiredDisposal[] }>(
+      SERVICE_URLS.INVENTORY,
+      '/api/inventory/expired-disposals',
+      { params: { branchId: params.branchId, limit: params.limit ?? 50 } }
+    );
+    return Array.isArray(data) ? data : (data?.items ?? []);
+  },
+
+  async getDisposalEvidence(disposalId: string): Promise<DisposalEvidence[]> {
+    if (USE_MOCK) return [];
+    const { data } = await requestJson<DisposalEvidence[]>(
+      SERVICE_URLS.INVENTORY,
+      `/api/inventory/expired-disposals/${encodeURIComponent(disposalId)}/evidence`
+    );
+    return data;
+  },
+
+  async getDisposalDrafts(): Promise<DisposalDraft[]> {
+    if (USE_MOCK) return [];
+    const { data } = await requestJson<DisposalDraft[]>(
+      SERVICE_URLS.INVENTORY,
+      '/api/inventory/expired-disposal-drafts'
+    );
+    return data;
+  },
+
+  async saveDisposalDraft(
+    draftId: string,
+    input: { branchId: string; sku: string; quantity: number; note?: string }
+  ): Promise<DisposalDraft> {
+    if (USE_MOCK) {
+      return { ...input, id: draftId, branchName: '', productName: '', unit: '', updatedAt: new Date().toISOString() };
+    }
+    const { data } = await requestJson<DisposalDraft>(
+      SERVICE_URLS.INVENTORY,
+      `/api/inventory/expired-disposal-drafts/${encodeURIComponent(draftId)}`,
+      { method: 'PUT', body: input }
+    );
+    return data;
+  },
+
+  async removeDisposalDraft(draftId: string): Promise<void> {
+    if (USE_MOCK) return;
+    await requestJson<null>(
+      SERVICE_URLS.INVENTORY,
+      `/api/inventory/expired-disposal-drafts/${encodeURIComponent(draftId)}`,
+      { method: 'DELETE' }
+    );
   },
 
   async cancelTransfer(noteId: string): Promise<{ note?: StockTransferNote; message?: string }> {

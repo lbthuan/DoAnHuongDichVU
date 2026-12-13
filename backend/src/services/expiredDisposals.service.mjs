@@ -1,10 +1,16 @@
 import { withTransaction } from '../db/connection.mjs';
 import { assertCanWrite, canAccessBranch, effectiveBranchId } from '../middleware/auth.mjs';
 import { AppError, badRequest, notFound } from '../utils/errors.mjs';
-import { findInventoryBySku, subtractStock } from '../repositories/catalog.repository.mjs';
+import { findBranch, findInventoryBySku, subtractStock } from '../repositories/catalog.repository.mjs';
+import {
+  deleteDisposalDraft,
+  listDisposalDrafts,
+  saveDisposalDraft,
+} from '../repositories/expiredDisposalDrafts.repository.mjs';
 import { notifyBranchMembersAndAdmins } from '../repositories/notifications.repository.mjs';
 import { newId } from '../utils/ids.mjs';
 import {
+  consumeInventoryLot,
   decrementInventoryLot,
   findExpiredDisposal,
   findExpiryLot,
@@ -26,7 +32,7 @@ const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 const validateEvidence = (input) => {
   if (!Array.isArray(input) || input.length < 1 || input.length > 5) {
-    throw badRequest('Cáº§n tá»« 1 Ä‘áº¿n 5 áº£nh minh chá»©ng.', { evidence: 'Tá»« 1 Ä‘áº¿n 5 áº£nh' });
+    throw badRequest('Cần từ 1 đến 5 ảnh minh chứng.', { evidence: 'Từ 1 đến 5 ảnh' });
   }
   return input.map((file, index) => {
     const mimeType = asText(file?.mimeType).toLowerCase();
@@ -72,11 +78,17 @@ export const expiryLots = async (db, auth, query) => {
   return { data: await listExpiryLots(db, { branchId, sku: asText(query.sku) || null, status }) };
 };
 
+/**
+ * Ghi nhận hủy hàng hết hạn theo số lượng. Không bắt buộc chọn lô: nếu có `lotId`
+ * thì trừ đúng lô đó, không thì trừ dần các lô đang còn hàng (lô quá hạn trước,
+ * rồi tới hạn gần nhất) để số lượng lô khớp với tồn kho. Không bao giờ để âm.
+ */
 export const create = async (db, auth, body) => {
   const branchId = asText(body.branchId);
+  const sku = asText(body.sku);
   const lotId = asText(body.lotId);
   const quantity = asInt(body.quantity);
-  if (!branchId || !lotId) throw badRequest('Cần chọn chi nhánh và lô hàng hết hạn.');
+  if (!branchId || !sku) throw badRequest('Cần chọn chi nhánh và sản phẩm cần hủy.');
   if (!Number.isSafeInteger(quantity) || quantity <= 0) {
     throw badRequest('Số lượng hủy phải là số nguyên lớn hơn 0.', { quantity: 'Phải lớn hơn 0' });
   }
@@ -85,41 +97,77 @@ export const create = async (db, auth, body) => {
 
   return withTransaction(async (tx) => {
     await assertCanWrite(tx, auth, branchId);
-    const lot = await findExpiryLot(tx, lotId);
-    if (!lot || lot.branchId !== branchId) throw notFound('Không tìm thấy lô hàng ở chi nhánh đã chọn.');
-    if (!lot.expiryDate) throw new AppError(409, 'LOT_EXPIRY_UNKNOWN', 'Lô hàng này chưa có ngày hết hạn được lưu.');
-    if (!(await isExpiryDatePastToday(tx, lot.expiryDate))) {
-      throw new AppError(409, 'LOT_NOT_EXPIRED', 'Chỉ ghi nhận hủy lô đã hết hạn sử dụng.');
-    }
-    if (quantity > lot.remainingQuantity) {
-      throw new AppError(409, 'INSUFFICIENT_LOT_STOCK', `Lô này chỉ còn ${lot.remainingQuantity} ${lot.unit}.`);
-    }
-    const inventory = await findInventoryBySku(tx, branchId, lot.sku);
-    if (!inventory || quantity > inventory.currentStock) {
-      throw new AppError(409, 'INSUFFICIENT_STOCK', 'Tồn kho tổng đã thay đổi; vui lòng tải lại danh sách.');
+    const inventory = await findInventoryBySku(tx, branchId, sku);
+    if (!inventory) throw notFound(`Không tìm thấy sản phẩm ${sku} trong kho chi nhánh.`);
+    if (quantity > inventory.currentStock) {
+      throw new AppError(
+        409,
+        'INSUFFICIENT_STOCK',
+        `Tồn kho chỉ còn ${inventory.currentStock} ${inventory.unit}.`
+      );
     }
 
-    const lotUpdate = await decrementInventoryLot(tx, lot.id, quantity);
-    if (lotUpdate.changes !== 1) {
-      throw new AppError(409, 'LOT_STOCK_CHANGED', 'Số lượng lô vừa thay đổi; vui lòng tải lại và thử lại.');
+    let lot = null;
+    if (lotId) {
+      lot = await findExpiryLot(tx, lotId);
+      if (!lot || lot.branchId !== branchId) {
+        throw notFound('Không tìm thấy lô hàng ở chi nhánh đã chọn.');
+      }
+      if (lot.sku !== sku) throw badRequest('Lô hàng không thuộc sản phẩm đã chọn.');
+      if (!lot.expiryDate) {
+        throw new AppError(409, 'LOT_EXPIRY_UNKNOWN', 'Lô hàng này chưa có ngày hết hạn được lưu.');
+      }
+      if (!(await isExpiryDatePastToday(tx, lot.expiryDate))) {
+        throw new AppError(409, 'LOT_NOT_EXPIRED', 'Chỉ ghi nhận hủy lô đã hết hạn sử dụng.');
+      }
+      if (quantity > lot.remainingQuantity) {
+        throw new AppError(409, 'INSUFFICIENT_LOT_STOCK', `Lô này chỉ còn ${lot.remainingQuantity} ${lot.unit}.`);
+      }
+      const lotUpdate = await decrementInventoryLot(tx, lot.id, quantity);
+      if (lotUpdate.changes !== 1) {
+        throw new AppError(409, 'LOT_STOCK_CHANGED', 'Số lượng lô vừa thay đổi; vui lòng tải lại và thử lại.');
+      }
+    } else {
+      const today = new Date().toISOString().slice(0, 10);
+      const lots = await listExpiryLots(tx, { branchId, sku, status: 'ALL' });
+      const ordered = [...lots].sort((left, right) => {
+        const leftExpired = left.expiryDate && left.expiryDate < today ? 0 : 1;
+        const rightExpired = right.expiryDate && right.expiryDate < today ? 0 : 1;
+        if (leftExpired !== rightExpired) return leftExpired - rightExpired;
+        return (left.expiryDate ?? '9999-12-31').localeCompare(right.expiryDate ?? '9999-12-31');
+      });
+      let remaining = quantity;
+      for (const current of ordered) {
+        if (remaining <= 0) break;
+        const take = Math.min(remaining, current.remainingQuantity);
+        if (take <= 0) continue;
+        const result = await consumeInventoryLot(tx, current.id, take);
+        if (result.changes === 1) remaining -= take;
+      }
+      // Phần tồn không thuộc lô nào (tồn cũ) vẫn được trừ ở bước dưới.
     }
+
     const stockUpdate = await subtractStock(tx, inventory.id, quantity);
     if (stockUpdate.changes !== 1) {
-      throw new AppError(409, 'INSUFFICIENT_STOCK', 'Tồn kho tổng vừa thay đổi; không thể ghi nhận phiếu hủy.');
+      throw new AppError(409, 'INSUFFICIENT_STOCK', 'Tồn kho vừa thay đổi; vui lòng tải lại và thử lại.');
     }
+
+    const branch = await findBranch(tx, branchId);
+    const branchName = branch?.name ?? 'chi nhánh';
+    const expiryDate = lot?.expiryDate ?? null;
 
     const id = newId('ed');
     const code = `HHH-${id.toUpperCase()}`;
     await insertExpiredDisposal(tx, {
-      id, code, branchId, lotId: lot.id, sku: lot.sku, productName: lot.productName,
-      quantity, unit: lot.unit, expiryDate: lot.expiryDate, note,
+      id, code, branchId, lotId: lot?.id ?? null, sku,
+      productName: inventory.name, quantity, unit: inventory.unit, expiryDate, note,
       createdByUserId: auth.id, createdByName: auth.name,
     });
     await insertDisposalEvidence(tx, id, evidence);
     await notifyBranchMembersAndAdmins(tx, branchId, {
       type: 'EXPIRED_DISPOSAL',
       title: 'Đã ghi nhận hủy hàng hết hạn',
-      message: `${auth.name} đã hủy ${quantity} ${lot.unit} ${lot.productName} (hạn ${lot.expiryDate}) tại ${lot.branchName}. Phiếu ${code}.`,
+      message: `${auth.name} đã hủy ${quantity} ${inventory.unit} ${inventory.name}${expiryDate ? ` (hạn ${expiryDate})` : ''} tại ${branchName}. Phiếu ${code}.`,
       targetPath: '/(tabs)/inventory',
       entityType: 'EXPIRED_DISPOSAL',
       entityId: id,
@@ -127,14 +175,47 @@ export const create = async (db, auth, body) => {
     });
     return {
       data: {
-        id, code, branchId, branchName: lot.branchName, lotId: lot.id, sku: lot.sku,
-        productName: lot.productName, quantity, unit: lot.unit, expiryDate: lot.expiryDate,
+        id, code, branchId, branchName, lotId: lot?.id ?? null, sku,
+        productName: inventory.name, quantity, unit: inventory.unit,
+        ...(expiryDate ? { expiryDate } : {}),
         reason: 'EXPIRED', ...(note ? { note } : {}), createdByUserId: auth.id,
         createdByName: auth.name, evidenceCount: evidence.length,
       },
-      message: `Đã ghi nhận phiếu ${code}, trừ ${quantity} ${lot.unit} khỏi tồn kho.`,
+      message: `Đã ghi nhận phiếu ${code}, trừ ${quantity} ${inventory.unit} khỏi tồn kho.`,
     };
   });
+};
+
+/** Nháp phiếu hủy hàng: lưu theo tài khoản, còn sau khi đăng xuất. */
+export const listDrafts = async (db, auth) => ({ data: await listDisposalDrafts(db, auth.id) });
+
+export const saveDraft = async (db, auth, draftId, body) => {
+  const id = asText(draftId);
+  if (!id) throw badRequest('Thiếu mã nháp phiếu hủy.', { id: 'Bắt buộc' });
+  const branchId = asText(body.branchId);
+  if (!branchId) throw badRequest('Thiếu chi nhánh hủy hàng.', { branchId: 'Bắt buộc' });
+  await assertCanWrite(db, auth, branchId);
+  const sku = asText(body.sku);
+  if (!sku) throw badRequest('Thiếu sản phẩm cần hủy.', { sku: 'Bắt buộc' });
+  const quantity = asInt(body.quantity);
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+    throw badRequest('Số lượng nháp phải là số nguyên lớn hơn 0.', { quantity: 'Phải lớn hơn 0' });
+  }
+
+  const data = await saveDisposalDraft(db, {
+    id,
+    branchId,
+    sku,
+    createdByUserId: auth.id,
+    payload: { quantity, note: asText(body.note).slice(0, 500) },
+  });
+  return { data, message: 'Đã lưu nháp hủy hàng' };
+};
+
+export const removeDraft = async (db, auth, draftId) => {
+  const changes = await deleteDisposalDraft(db, asText(draftId), auth.id);
+  if (changes === 0) throw notFound('Không tìm thấy nháp hủy hàng.');
+  return { data: null, message: 'Đã xoá nháp hủy hàng' };
 };
 
 export const list = async (db, auth, query) => {

@@ -16,6 +16,7 @@ import { Colors } from '../../../constants/Colors';
 import { useApp } from '../../../context/AppContext';
 import { getStockLevel, StockLevel } from '../../../utils/inventory';
 import { ScreenHeader } from '../../../components/common/ScreenHeader';
+import { NotificationBell } from '../../../components/common/NotificationBell';
 import { SegmentedTabs } from '../../../components/common/SegmentedTabs';
 import { EmptyState } from '../../../components/common/EmptyState';
 import { InlineBranchPicker } from '../../../components/common/InlineBranchPicker';
@@ -25,6 +26,7 @@ import { InventoryRow } from '../../../components/inventory/InventoryRow';
 import { StockTransferCard } from '../../../components/inventory/StockTransferCard';
 import { ShortageReportModal } from '../../../components/inventory/ShortageReportModal';
 import { StockTransferNote } from '../../../types';
+import { inventoryService } from '../../../services/api/inventoryService';
 
 type InventoryTab = 'STOCK' | 'TRANSFERS';
 type StockFilter = 'ALL' | StockLevel;
@@ -71,6 +73,8 @@ export default function InventoryScreen() {
   const [shortageTarget, setShortageTarget] = useState<StockTransferNote | null>(null);
   const [dragItem, setDragItem] = useState<(typeof inventory)[number] | null>(null);
   const [dropZone, setDropZone] = useState<{ top: number; bottom: number } | null>(null);
+  /** Số nháp hủy hàng đang chờ làm tiếp */
+  const [draftCount, setDraftCount] = useState(0);
   const [isOverDropZone, setIsOverDropZone] = useState(false);
   const dropZoneRef = React.useRef<React.ElementRef<typeof View>>(null);
 
@@ -98,6 +102,22 @@ export default function InventoryScreen() {
     useCallback(() => {
       void refreshAll();
     }, [refreshAll])
+  );
+
+  // Cập nhật số nháp hủy hàng mỗi lần mở tab.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void inventoryService
+        .getDisposalDrafts()
+        .then((rows) => {
+          if (active) setDraftCount(rows.length);
+        })
+        .catch(() => undefined);
+      return () => {
+        active = false;
+      };
+    }, [])
   );
 
   const onRefresh = useCallback(async () => {
@@ -205,6 +225,7 @@ export default function InventoryScreen() {
             }}
           />
         }
+        right={<NotificationBell />}
       />
 
       <SegmentedTabs options={TAB_OPTIONS} selected={tab} onSelect={selectTab} />
@@ -232,6 +253,27 @@ export default function InventoryScreen() {
               stockValue={summary.value}
               showStockValue={canViewPrice}
             />
+
+            <View style={styles.disposalLinks}>
+              <TouchableOpacity
+                style={styles.disposalLink}
+                activeOpacity={0.85}
+                onPress={() => router.push('/disposal-history')}
+              >
+                <Ionicons name="trash-outline" size={15} color="#B8322A" />
+                <Text style={styles.disposalLinkText}>Lịch sử hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.disposalLink}
+                activeOpacity={0.85}
+                onPress={() => router.push('/disposal-drafts')}
+              >
+                <Ionicons name="bookmark-outline" size={15} color={Colors.primary} />
+                <Text style={styles.disposalLinkText}>
+                  Nháp hủy{draftCount > 0 ? ` (${draftCount})` : ''}
+                </Text>
+              </TouchableOpacity>
+            </View>
 
             <View style={styles.searchBox}>
               <Ionicons name="search-outline" size={18} color={Colors.textMuted} />
@@ -379,6 +421,29 @@ const styles = StyleSheet.create({
   contentContainer: {
     paddingTop: 4,
     paddingBottom: 20,
+  },
+  disposalLinks: {
+    flexDirection: 'row',
+    gap: 8,
+    marginHorizontal: 20,
+    marginBottom: 12,
+  },
+  disposalLink: {
+    flex: 1,
+    height: 38,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  disposalLinkText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textPrimary,
   },
   searchBox: {
     flexDirection: 'row',

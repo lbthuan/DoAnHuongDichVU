@@ -8,6 +8,7 @@ import { useApp } from '../../../context/AppContext';
 import { useToast } from '../../../context/ToastContext';
 import { Staff, StaffStatus } from '../../../types';
 import { ScreenHeader } from '../../../components/common/ScreenHeader';
+import { NotificationBell } from '../../../components/common/NotificationBell';
 import { InlineBranchPicker } from '../../../components/common/InlineBranchPicker';
 import { FilterChips } from '../../../components/common/FilterChips';
 import { EmptyState } from '../../../components/common/EmptyState';
@@ -124,6 +125,8 @@ export default function StaffScreen() {
           title="Nhân viên"
           subtitleNode={<InlineBranchPicker />}
           right={
+            <View style={styles.headerActions}>
+            <NotificationBell />
             <TouchableOpacity
               style={[styles.addBtn, !can('staff') && styles.addBtnDisabled]}
               activeOpacity={0.85}
@@ -138,6 +141,7 @@ export default function StaffScreen() {
             >
               <Ionicons name="add" size={24} color="#FFFFFF" />
             </TouchableOpacity>
+            </View>
           }
         />
 
@@ -305,6 +309,11 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor: Colors.border,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   searchInput: {
     flex: 1,

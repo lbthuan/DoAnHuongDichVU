@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -9,23 +9,24 @@ import {
   TextInput,
   TouchableOpacity,
   View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Redirect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../constants/Colors';
-import { useApp } from '../context/AppContext';
-import { USE_MOCK } from '../services/api';
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Redirect } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { Colors } from "../constants/Colors";
+import { useApp } from "../context/AppContext";
+import { USE_MOCK } from "../services/api";
 
 export default function LoginScreen() {
   const { login, isAuthenticated } = useApp();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  const canSubmit = email.trim().length > 0 && password.length >= 6 && !submitting;
+  const canSubmit =
+    email.trim().length > 0 && password.length >= 6 && !submitting;
 
   const handleLogin = async () => {
     if (!canSubmit) return;
@@ -34,7 +35,9 @@ export default function LoginScreen() {
     try {
       await login(email.trim(), password);
     } catch (error) {
-      setErrorText(error instanceof Error ? error.message : 'Đăng nhập thất bại.');
+      setErrorText(
+        error instanceof Error ? error.message : "Đăng nhập thất bại.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -46,10 +49,10 @@ export default function LoginScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+    <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -63,7 +66,8 @@ export default function LoginScreen() {
             <Text style={styles.eyebrow}>STORE MANAGER</Text>
             <Text style={styles.title}>Đăng nhập hệ thống</Text>
             <Text style={styles.subtitle}>
-              Dành cho toàn bộ nhân viên: bán hàng, kho hàng và quản lý chi nhánh
+              Dành cho toàn bộ nhân viên: bán hàng, kho hàng và quản lý chi
+              nhánh
             </Text>
           </View>
 
@@ -77,7 +81,11 @@ export default function LoginScreen() {
 
             <Text style={styles.label}>Email đăng nhập</Text>
             <View style={styles.inputBox}>
-              <Ionicons name="mail-outline" size={18} color={Colors.textMuted} />
+              <Ionicons
+                name="mail-outline"
+                size={18}
+                color={Colors.textMuted}
+              />
               <TextInput
                 style={styles.input}
                 value={email}
@@ -92,7 +100,11 @@ export default function LoginScreen() {
 
             <Text style={[styles.label, styles.labelSpaced]}>Mật khẩu</Text>
             <View style={styles.inputBox}>
-              <Ionicons name="lock-closed-outline" size={18} color={Colors.textMuted} />
+              <Ionicons
+                name="lock-closed-outline"
+                size={18}
+                color={Colors.textMuted}
+              />
               <TextInput
                 style={styles.input}
                 value={password}
@@ -102,9 +114,12 @@ export default function LoginScreen() {
                 secureTextEntry={!showPassword}
                 autoCapitalize="none"
               />
-              <TouchableOpacity hitSlop={8} onPress={() => setShowPassword((prev) => !prev)}>
+              <TouchableOpacity
+                hitSlop={8}
+                onPress={() => setShowPassword((prev) => !prev)}
+              >
                 <Ionicons
-                  name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                  name={showPassword ? "eye-off-outline" : "eye-outline"}
                   size={18}
                   color={Colors.textMuted}
                 />
@@ -128,7 +143,7 @@ export default function LoginScreen() {
             </TouchableOpacity>
 
             <Text style={styles.loginHint}>
-              Đăng nhập bằng email đã được cấp · mật khẩu mặc định 123456
+              Đăng nhập bằng email đã được cấp
             </Text>
 
             {USE_MOCK && (
@@ -136,8 +151,8 @@ export default function LoginScreen() {
                 <TouchableOpacity
                   style={styles.demoBtn}
                   onPress={() => {
-                    setEmail('admin@storeops.vn');
-                    setPassword('123456');
+                    setEmail("admin@storeops.vn");
+                    setPassword("123456");
                   }}
                 >
                   <Text style={styles.demoBtnText}>Dùng tài khoản Admin</Text>
@@ -145,8 +160,8 @@ export default function LoginScreen() {
                 <TouchableOpacity
                   style={styles.demoBtn}
                   onPress={() => {
-                    setEmail('manager@storeops.vn');
-                    setPassword('123456');
+                    setEmail("manager@storeops.vn");
+                    setPassword("123456");
                   }}
                 >
                   <Text style={styles.demoBtnText}>Dùng tài khoản Manager</Text>
@@ -170,11 +185,11 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
-    justifyContent: 'center',
+    justifyContent: "center",
     padding: 24,
   },
   brandBox: {
-    alignItems: 'center',
+    alignItems: "center",
     marginBottom: 28,
   },
   logoCircle: {
@@ -182,26 +197,26 @@ const styles = StyleSheet.create({
     height: 68,
     borderRadius: 22,
     backgroundColor: Colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginBottom: 14,
   },
   eyebrow: {
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
     letterSpacing: 1.2,
     color: Colors.primary,
     marginBottom: 4,
   },
   title: {
     fontSize: 24,
-    fontWeight: '800',
+    fontWeight: "800",
     color: Colors.textPrimary,
   },
   subtitle: {
     fontSize: 13,
     color: Colors.textSecondary,
-    textAlign: 'center',
+    textAlign: "center",
     marginTop: 6,
     lineHeight: 18,
   },
@@ -213,12 +228,12 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
   },
   errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
-    backgroundColor: '#FEF2F2',
+    backgroundColor: "#FEF2F2",
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: "#FECACA",
     borderRadius: 12,
     padding: 12,
     marginBottom: 14,
@@ -226,12 +241,12 @@ const styles = StyleSheet.create({
   errorText: {
     flex: 1,
     fontSize: 12,
-    fontWeight: '600',
-    color: '#991B1B',
+    fontWeight: "600",
+    color: "#991B1B",
   },
   label: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
     color: Colors.textSecondary,
     marginBottom: 6,
   },
@@ -239,14 +254,14 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   inputBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
     height: 48,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: Colors.border,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: "#F8FAFC",
     paddingHorizontal: 14,
   },
   input: {
@@ -259,8 +274,8 @@ const styles = StyleSheet.create({
     height: 50,
     borderRadius: 14,
     backgroundColor: Colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginTop: 22,
   },
   submitBtnDisabled: {
@@ -268,18 +283,18 @@ const styles = StyleSheet.create({
   },
   submitText: {
     fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
   loginHint: {
     fontSize: 11,
     lineHeight: 16,
     color: Colors.textMuted,
-    textAlign: 'center',
+    textAlign: "center",
     marginTop: 14,
   },
   demoRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 8,
     marginTop: 14,
   },
@@ -288,11 +303,11 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 10,
     backgroundColor: Colors.primaryLight,
-    alignItems: 'center',
+    alignItems: "center",
   },
   demoBtnText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.primary,
   },
 });

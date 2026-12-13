@@ -259,12 +259,12 @@ const ensureExpiryDisposalTables = async () => {
         id NVARCHAR(40) NOT NULL CONSTRAINT PK_expired_disposals PRIMARY KEY,
         code NVARCHAR(40) NOT NULL CONSTRAINT UQ_expired_disposals_code UNIQUE,
         branch_id NVARCHAR(20) NOT NULL,
-        lot_id NVARCHAR(40) NOT NULL,
+        lot_id NVARCHAR(40) NULL,
         sku NVARCHAR(20) NOT NULL,
         product_name NVARCHAR(200) NOT NULL,
         quantity INT NOT NULL,
         unit NVARCHAR(20) NOT NULL,
-        expiry_date DATE NOT NULL,
+        expiry_date DATE NULL,
         reason NVARCHAR(30) NOT NULL CONSTRAINT DF_expired_disposals_reason DEFAULT N'EXPIRED',
         note NVARCHAR(500) NULL,
         created_by_user_id NVARCHAR(20) NOT NULL,
@@ -278,6 +278,14 @@ const ensureExpiryDisposalTables = async () => {
         CONSTRAINT CK_expired_disposals_reason CHECK (reason = N'EXPIRED')
       );
     END;
+    -- Hủy theo số lượng không cần chọn lô: lot_id và expiry_date cho phép NULL.
+    IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.expired_disposals')
+               AND name = N'lot_id' AND is_nullable = 0)
+      ALTER TABLE dbo.expired_disposals ALTER COLUMN lot_id NVARCHAR(40) NULL;
+    IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.expired_disposals')
+               AND name = N'expiry_date' AND is_nullable = 0)
+      ALTER TABLE dbo.expired_disposals ALTER COLUMN expiry_date DATE NULL;
+
     IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.expired_disposals') AND name = N'idx_expired_disposals_branch_created')
       CREATE INDEX idx_expired_disposals_branch_created ON dbo.expired_disposals(branch_id, created_at DESC, id DESC);
 
@@ -296,6 +304,24 @@ const ensureExpiryDisposalTables = async () => {
     END;
     IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.expired_disposal_evidence') AND name = N'idx_expired_disposal_evidence_disposal')
       CREATE INDEX idx_expired_disposal_evidence_disposal ON dbo.expired_disposal_evidence(disposal_id);
+
+    IF OBJECT_ID(N'dbo.expired_disposal_drafts', N'U') IS NULL
+    BEGIN
+      CREATE TABLE dbo.expired_disposal_drafts (
+        id NVARCHAR(40) NOT NULL CONSTRAINT PK_expired_disposal_drafts PRIMARY KEY,
+        branch_id NVARCHAR(20) NOT NULL,
+        sku NVARCHAR(20) NOT NULL,
+        created_by_user_id NVARCHAR(20) NOT NULL,
+        payload NVARCHAR(MAX) NOT NULL,
+        updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_drafts_updated DEFAULT SYSDATETIME(),
+        CONSTRAINT FK_expired_disposal_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+        CONSTRAINT FK_expired_disposal_drafts_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
+        CONSTRAINT FK_expired_disposal_drafts_account FOREIGN KEY (created_by_user_id)
+          REFERENCES dbo.accounts(user_id) ON DELETE CASCADE
+      );
+    END;
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.expired_disposal_drafts') AND name = N'idx_expired_disposal_drafts_user')
+      CREATE INDEX idx_expired_disposal_drafts_user ON dbo.expired_disposal_drafts(created_by_user_id, updated_at DESC);
 
     -- Sá»‘ dÆ° kho cÅ© khÃ´ng thá»ƒ phÃ¢n bá»• chÃ­nh xÃ¡c vÃ o cÃ¡c hÃ³a Ä‘Æ¡n/lÃ´ cá»§a lá»‹ch sá»­;
     -- ghi thÃ nh lÃ´ khÃ´ng rÃµ háº¡n, chá»‰ cÃ¡c láº§n nháº­p sau migration má»›i Ä‘Æ°á»£c gÃ¡n háº¡n dÃ¹ng.

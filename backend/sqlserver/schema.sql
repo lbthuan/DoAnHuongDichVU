@@ -17,6 +17,7 @@ DROP TABLE IF EXISTS dbo.inventory_lots;
 DROP TABLE IF EXISTS dbo.stock_transfer_shortage_lines;
 DROP TABLE IF EXISTS dbo.stock_transfer_items;
 DROP TABLE IF EXISTS dbo.stock_transfers;
+DROP TABLE IF EXISTS dbo.expired_disposal_drafts;
 DROP TABLE IF EXISTS dbo.order_items;
 DROP TABLE IF EXISTS dbo.orders;
 DROP TABLE IF EXISTS dbo.inventory;
@@ -344,12 +345,12 @@ CREATE TABLE dbo.expired_disposals (
   id                  NVARCHAR(40) NOT NULL CONSTRAINT PK_expired_disposals PRIMARY KEY,
   code                NVARCHAR(40) NOT NULL CONSTRAINT UQ_expired_disposals_code UNIQUE,
   branch_id           NVARCHAR(20) NOT NULL,
-  lot_id              NVARCHAR(40) NOT NULL,
+  lot_id              NVARCHAR(40) NULL,
   sku                 NVARCHAR(20) NOT NULL,
   product_name        NVARCHAR(200) NOT NULL,
   quantity            INT NOT NULL,
   unit                NVARCHAR(20) NOT NULL,
-  expiry_date         DATE NOT NULL,
+  expiry_date         DATE NULL,
   reason              NVARCHAR(30) NOT NULL CONSTRAINT DF_expired_disposals_reason DEFAULT N'EXPIRED',
   note                NVARCHAR(500) NULL,
   created_by_user_id  NVARCHAR(20) NOT NULL,
@@ -378,6 +379,24 @@ CREATE TABLE dbo.expired_disposal_evidence (
 );
 GO
 CREATE INDEX idx_expired_disposal_evidence_disposal ON dbo.expired_disposal_evidence(disposal_id);
+GO
+
+-- Nháp phiếu hủy hàng hết hạn, lưu theo tài khoản người tạo.
+CREATE TABLE dbo.expired_disposal_drafts (
+  id                 NVARCHAR(40) NOT NULL CONSTRAINT PK_expired_disposal_drafts PRIMARY KEY,
+  branch_id          NVARCHAR(20) NOT NULL,
+  sku                NVARCHAR(20) NOT NULL,
+  created_by_user_id NVARCHAR(20) NOT NULL,
+  payload            NVARCHAR(MAX) NOT NULL,
+  updated_at         DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_drafts_updated DEFAULT SYSDATETIME(),
+  CONSTRAINT FK_expired_disposal_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+  CONSTRAINT FK_expired_disposal_drafts_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
+  CONSTRAINT FK_expired_disposal_drafts_account FOREIGN KEY (created_by_user_id)
+    REFERENCES dbo.accounts(user_id) ON DELETE CASCADE
+);
+GO
+CREATE INDEX idx_expired_disposal_drafts_user
+  ON dbo.expired_disposal_drafts(created_by_user_id, updated_at DESC);
 GO
 
 -- ---------------------------------------------------------------------

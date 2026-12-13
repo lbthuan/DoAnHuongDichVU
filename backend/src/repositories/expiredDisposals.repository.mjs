@@ -27,7 +27,7 @@ const mapDisposal = (row) => ({
   productName: row.product_name,
   quantity: Number(row.quantity),
   unit: row.unit,
-  expiryDate: dateOnly(row.expiry_date),
+  ...(row.expiry_date ? { expiryDate: dateOnly(row.expiry_date) } : {}),
   reason: row.reason,
   ...(row.note ? { note: row.note } : {}),
   createdByUserId: row.created_by_user_id,
@@ -82,6 +82,14 @@ export const decrementInventoryLot = (db, lotId, quantity) =>
   db.run(
     `UPDATE inventory_lots SET remaining_quantity = remaining_quantity - ?
      WHERE id = ? AND remaining_quantity >= ? AND expiry_date < CAST(GETDATE() AS date)`,
+    quantity, lotId, quantity
+  );
+
+/** Trừ tồn của một lô, không đòi lô phải hết hạn (dùng khi hủy theo số lượng). */
+export const consumeInventoryLot = (db, lotId, quantity) =>
+  db.run(
+    `UPDATE inventory_lots SET remaining_quantity = remaining_quantity - ?
+     WHERE id = ? AND remaining_quantity >= ?`,
     quantity, lotId, quantity
   );
 

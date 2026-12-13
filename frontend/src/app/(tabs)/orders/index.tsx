@@ -19,6 +19,7 @@ import { Order, OrderStatus } from '../../../types';
 import { orderService } from '../../../services/api';
 import { formatCurrency } from '../../../utils/format';
 import { ScreenHeader } from '../../../components/common/ScreenHeader';
+import { NotificationBell } from '../../../components/common/NotificationBell';
 import { SegmentedTabs } from '../../../components/common/SegmentedTabs';
 import { FilterChips } from '../../../components/common/FilterChips';
 import { EmptyState } from '../../../components/common/EmptyState';
@@ -236,6 +237,7 @@ export default function OrdersScreen() {
               allLabel="Tất cả chi nhánh"
             />
           }
+          right={<NotificationBell />}
         />
 
         <View style={styles.summaryCard}>

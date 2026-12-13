@@ -36,6 +36,25 @@ export const registerInventoryRoutes = (router) => {
     { permission: 'inventory' }
   );
 
+  router.get(
+    '/api/inventory/expired-disposal-drafts',
+    ({ db, auth }) => expiredDisposalsService.listDrafts(db, auth),
+    { permission: 'inventory' }
+  );
+
+  router.put(
+    '/api/inventory/expired-disposal-drafts/:id',
+    async ({ db, auth, params, req }) =>
+      expiredDisposalsService.saveDraft(db, auth, params.id, await readJsonBody(req)),
+    { permission: 'inventory' }
+  );
+
+  router.delete(
+    '/api/inventory/expired-disposal-drafts/:id',
+    ({ db, auth, params }) => expiredDisposalsService.removeDraft(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
   router.post(
     '/api/purchase-receipts',
     async ({ db, auth, req }) => inventoryService.purchaseReceipt(db, auth, await readJsonBody(req)),

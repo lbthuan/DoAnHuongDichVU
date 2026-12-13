@@ -20,7 +20,7 @@ Existing stock is migrated as a legacy lot with no expiry date. Historic stock c
 ```json
 {
   "branchId": "b1",
-  "lotId": "lot_123",
+  "sku": "SP-001",
   "quantity": 2,
   "note": "Bao bì bị hở",
   "evidence": [
@@ -33,4 +33,18 @@ Existing stock is migrated as a legacy lot with no expiry date. Historic stock c
 }
 ```
 
-The API requires 1–5 images, supports JPG, PNG, and WebP, and limits each image to 10 MB. The JSON request limit is 75 MB. The lot must belong to the selected branch, have a known expiry date earlier than today, and contain enough remaining quantity. The operation is all-or-nothing, does not delete the product, and writes an idempotent notification fan-out to the existing notifications table.
+The client sends the branch and SKU plus the quantity to destroy; it does **not** have to pick a lot. The server rejects quantity above current stock, so stock never goes negative, then consumes lots (expired lots first, then the nearest expiry; legacy stock without a lot is allowed) to keep lot totals in line with stock. `lot_id` and `expiry_date` in the disposal record are `NULL` when no specific lot is used.
+
+### Drafts
+
+An unfinished disposal form can be saved as a draft. Drafts belong to the signed-in account, survive sign-out, and disappear only when the user deletes them or completes the disposal. Images are **not** stored in a draft; the user adds them again when they continue.
+
+```json
+{ "branchId": "b1", "sku": "SP-001", "quantity": 3, "note": "Để mai hủy" }
+```
+
+- `GET /api/inventory/expired-disposal-drafts` — the caller's drafts, newest first, with product and branch names.
+- `PUT /api/inventory/expired-disposal-drafts/:id` — create or update one draft. The quantity must be a whole number above 0.
+- `DELETE /api/inventory/expired-disposal-drafts/:id` — delete one draft.
+
+`lotId` is still accepted as an optional extra: when sent, the server requires that exact lot, with a known expiry date earlier than today, and enough remaining quantity. The operation is all-or-nothing, does not delete the product, and writes an idempotent notification fan-out to the existing notifications table.

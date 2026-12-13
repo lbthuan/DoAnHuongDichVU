@@ -38,6 +38,9 @@ export default function RootLayout() {
               name="cancel-expired-product"
               options={{ headerShown: false, presentation: 'modal' }}
             />
+            <Stack.Screen name="disposal-history" options={{ headerShown: false }} />
+            <Stack.Screen name="disposal-drafts" options={{ headerShown: false }} />
+            <Stack.Screen name="disposal-evidence" options={{ headerShown: false }} />
             <Stack.Screen name="staff-detail" options={{ headerShown: false }} />
             <Stack.Screen name="notifications" options={{ headerShown: false }} />
             <Stack.Screen
