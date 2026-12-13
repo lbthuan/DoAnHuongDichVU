@@ -902,7 +902,7 @@ Các endpoint yêu cầu đăng nhập; dữ liệu luôn được giới hạn 
 | GET | `/api/notifications?limit=50` | Trả danh sách mới nhất và số chưa đọc; `limit` từ 1 đến 100. |
 | PATCH | `/api/notifications/:id/read` | Đánh dấu một thông báo đã đọc; gọi lặp lại vẫn thành công nếu thông báo thuộc tài khoản. |
 | PATCH | `/api/notifications/read-all` | Đánh dấu tất cả thông báo của tài khoản đã đọc. |
-| DELETE | `/api/notifications/read` | Xoá ngay mọi thông báo **đã đọc** của tài khoản; trả `{ "data": { "removed": n } }`. |
+| DELETE | `/api/notifications` | Xoá đúng các thông báo được chọn; body `{ "ids": [...] }` (1–100 mã, chỉ thông báo của tài khoản); trả `{ "data": { "removed": n } }`. |
 
 Backend tự xoá thông báo **đã đọc** khi quá hạn lưu, tính từ `read_at`:
 chuyển kho (`STOCK_TRANSFER`) và cảnh báo hạn dùng (`EXPIRY`) 30 ngày, đổi quyền

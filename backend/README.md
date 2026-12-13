@@ -79,8 +79,8 @@ Bảng: `branches`, `products`, `inventory`, `orders`, `order_items`,
 (`read_at`): chuyển kho và cảnh báo hạn dùng 30 ngày, đổi quyền nhân viên 90
 ngày, huỷ hàng hết hạn 180 ngày. Job trong service `identity` chạy mỗi giờ xoá
 các dòng quá hạn; thông báo **chưa đọc** không bao giờ bị xoá tự động. Người
-dùng cũng xoá ngay được mọi thông báo đã đọc bằng `DELETE /api/notifications/read`
-(nút thùng rác ở màn hình Thông báo). Đổi hạn lưu bằng `NOTIFICATION_RETENTION_DAYS`,
+dùng tự chọn thông báo để xoá: nút thùng rác ở màn hình Thông báo mở chế độ
+chọn, rồi gọi `DELETE /api/notifications` với body `{ "ids": [...] }`. Đổi hạn lưu bằng `NOTIFICATION_RETENTION_DAYS`,
 `NOTIFICATION_RETENTION_DAYS_PERMISSION`, `NOTIFICATION_RETENTION_DAYS_DISPOSAL`
 trong `backend/.env`. Chỉ mục phục vụ truy vấn thông báo mới nhất/chưa đọc;
 `idempotency_key` dùng để chặn tạo trùng cho cùng một tài khoản.

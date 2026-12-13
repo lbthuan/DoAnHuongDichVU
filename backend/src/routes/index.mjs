@@ -78,5 +78,5 @@ export const ENDPOINTS = [
   'GET    /api/notifications',
   'PATCH  /api/notifications/:id/read',
   'PATCH  /api/notifications/read-all',
-  'DELETE /api/notifications/read',
+  'DELETE /api/notifications',
 ];

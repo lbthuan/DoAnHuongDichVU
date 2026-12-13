@@ -234,7 +234,7 @@ khớp; app dùng `/api/...`.
 | Nhập hàng | `POST /api/purchase-receipts`, `PATCH /api/purchase-receipts/:id`, `GET/PUT/DELETE /api/purchase-drafts[/:id]` |
 | Phiếu kho | `GET/POST /api/stock-transfers`, `PATCH /api/stock-transfers/:id/receive`, `…/report-shortage`, `…/cancel` |
 | Nhân viên | `GET/POST /api/staff`, `PATCH /api/staff/:id`, `PATCH /api/staff/:id/permissions`, `…/lock`, `…/unlock`, `POST /api/staff/:id/reset-password`, `DELETE /api/staff/:id` |
-| Thông báo | `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`, `DELETE /api/notifications/read` |
+| Thông báo | `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`, `DELETE /api/notifications` (body `ids`) |
 
 Hợp đồng chi tiết: `backend/BACKEND_API_SPEC.md` và `backend/docs/expired-disposals-api.md`.
 

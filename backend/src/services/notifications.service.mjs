@@ -1,6 +1,6 @@
 import { badRequest, notFound } from '../utils/errors.mjs';
 import {
-  deleteReadNotifications,
+  deleteNotificationsByIds,
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
@@ -27,10 +27,28 @@ export const markAllRead = async (db, auth) => {
   return { data: { updated: result.changes }, message: 'Đã đánh dấu tất cả là đã đọc.' };
 };
 
-export const deleteRead = async (db, auth) => {
-  const removed = await deleteReadNotifications(db, auth.id);
+const MAX_DELETE_IDS = 100;
+
+/** Xoá các thông báo người dùng đã chọn (1–100 mã, chỉ của chính tài khoản). */
+export const deleteMany = async (db, auth, payload) => {
+  const rawIds = Array.isArray(payload?.ids) ? payload.ids : [];
+  const ids = [
+    ...new Set(
+      rawIds
+        .filter((id) => typeof id === 'string')
+        .map((id) => id.trim())
+        .filter(Boolean)
+    ),
+  ];
+  if (ids.length === 0 || ids.length > MAX_DELETE_IDS) {
+    throw badRequest(`Chọn từ 1 đến ${MAX_DELETE_IDS} thông báo để xoá.`, {
+      ids: 'Giá trị không hợp lệ',
+    });
+  }
+
+  const removed = await deleteNotificationsByIds(db, auth.id, ids);
   return {
     data: { removed },
-    message: removed > 0 ? `Đã xoá ${removed} thông báo đã đọc.` : 'Không có thông báo đã đọc để xoá.',
+    message: removed > 0 ? `Đã xoá ${removed} thông báo.` : 'Không có thông báo nào để xoá.',
   };
 };

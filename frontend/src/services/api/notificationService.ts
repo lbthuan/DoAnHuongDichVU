@@ -44,12 +44,12 @@ export const notificationService = {
     });
   },
 
-  async deleteRead(): Promise<number> {
+  async deleteMany(ids: string[]): Promise<number> {
     if (USE_MOCK) return 0;
     const { data } = await requestJson<{ removed: number }>(
       SERVICE_URLS.NOTIFICATIONS,
-      '/api/notifications/read',
-      { method: 'DELETE' }
+      '/api/notifications',
+      { method: 'DELETE', body: { ids } }
     );
     return data.removed;
   },

@@ -101,14 +101,17 @@ export const markAllNotificationsRead = async (db, userId) =>
     userId
   );
 
-/** Nút "Xoá thông báo đã đọc": xoá ngay mọi thông báo đã đọc của một tài khoản. */
-export const deleteReadNotifications = async (db, userId) =>
-  (
+/** Xoá đúng các thông báo được chọn, chỉ trong tài khoản đang đăng nhập. */
+export const deleteNotificationsByIds = async (db, userId, ids) => {
+  const placeholders = ids.map(() => '?').join(', ');
+  return (
     await db.run(
-      'DELETE FROM dbo.notifications WHERE recipient_user_id = ? AND is_read = 1',
-      userId
+      `DELETE FROM dbo.notifications WHERE recipient_user_id = ? AND id IN (${placeholders})`,
+      userId,
+      ...ids
     )
   ).changes;
+};
 
 /**
  * Xoá thông báo đã đọc quá hạn lưu. `retention` là map `{ LOẠI: số ngày }`;
