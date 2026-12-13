@@ -1,9 +1,9 @@
 import React from 'react';
-import { View, Text, StyleSheet, Image } from 'react-native';
+import { View, Text, StyleSheet, Image, TouchableOpacity } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../constants/Colors';
-import { productImage } from '../../constants/productImages';
+import { useProductImage } from '../../hooks/useProductImage';
 import { InventoryItem } from '../../types';
 import { useApp } from '../../context/AppContext';
 import { formatCurrency } from '../../utils/format';
@@ -11,19 +11,20 @@ import { getStockLevel, getStockRatio, STOCK_LEVEL_COLOR, STOCK_LEVEL_LABEL } fr
 
 interface InventoryRowProps {
   item: InventoryItem;
+  onPress?: (item: InventoryItem) => void;
   onDragStart?: (item: InventoryItem) => void;
   onDragMove?: (absoluteY: number) => void;
   onDragEnd?: (item: InventoryItem, absoluteY: number) => void;
 }
 
-export const InventoryRow: React.FC<InventoryRowProps> = ({ item, onDragStart, onDragMove, onDragEnd }) => {
+export const InventoryRow: React.FC<InventoryRowProps> = ({ item, onPress, onDragStart, onDragMove, onDragEnd }) => {
   const { can } = useApp();
   // Giá chỉ hiển thị cho Admin hoặc Quản lý được Admin cấp quyền.
   const canViewPrice = can('pricing');
   const level = getStockLevel(item);
   const ratio = getStockRatio(item);
   const color = STOCK_LEVEL_COLOR[level];
-  const image = productImage(item.sku);
+  const image = useProductImage(item.sku);
 
   const barColor =
     level === 'OUT' ? '#DC2626' : level === 'LOW' ? '#D97706' : Colors.primary;
@@ -36,7 +37,13 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ item, onDragStart, o
 
   return (
     <GestureDetector gesture={dragGesture}>
-    <View style={styles.card}>
+    <TouchableOpacity
+      style={styles.card}
+      activeOpacity={0.82}
+      onPress={() => onPress?.(item)}
+      accessibilityRole="button"
+      accessibilityLabel={`Xem thông tin sản phẩm ${item.name}`}
+    >
       <View style={styles.topRow}>
         <View style={styles.thumb}>
           {image ? (
@@ -76,7 +83,7 @@ export const InventoryRow: React.FC<InventoryRowProps> = ({ item, onDragStart, o
         </Text>
         <Text style={styles.thresholdText}>Ngưỡng tối thiểu: {item.minThreshold}</Text>
       </View>
-    </View>
+    </TouchableOpacity>
     </GestureDetector>
   );
 };

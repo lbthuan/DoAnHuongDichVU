@@ -113,6 +113,19 @@ const ensureCostPriceColumn = async () => {
   `);
 };
 
+const ensureProductDescriptionColumns = async () => {
+  await pool.request().query(`
+    IF COL_LENGTH(N'dbo.products', N'capacity_weight') IS NULL
+      ALTER TABLE dbo.products ADD capacity_weight NVARCHAR(80) NULL;
+    IF COL_LENGTH(N'dbo.products', N'appearance_description') IS NULL
+      ALTER TABLE dbo.products ADD appearance_description NVARCHAR(300) NULL;
+    IF COL_LENGTH(N'dbo.products', N'image_mime_type') IS NULL
+      ALTER TABLE dbo.products ADD image_mime_type NVARCHAR(50) NULL;
+    IF COL_LENGTH(N'dbo.products', N'image_base64') IS NULL
+      ALTER TABLE dbo.products ADD image_base64 NVARCHAR(MAX) NULL;
+  `);
+};
+
 const ensureCitizenIdColumn = async () => {
   const result = await pool.request().query(
     `SELECT 1 AS exists_column FROM sys.columns
@@ -463,6 +476,7 @@ if (reset || !hasSchema) {
 await ensureImportPriceColumn();
 await ensureExpiryDateColumn();
 await ensureCostPriceColumn();
+await ensureProductDescriptionColumns();
 await ensureCitizenIdColumn();
 await ensureStaffBranchAssignments();
 await ensureStaffAppActivity();

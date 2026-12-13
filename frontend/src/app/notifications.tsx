@@ -195,12 +195,12 @@ export default function NotificationsScreen() {
                   <Ionicons
                     name={item.type === 'INVENTORY' ? 'cube-outline' : item.type === 'ORDER' ? 'receipt-outline' : item.type === 'STOCK_TRANSFER' ? 'swap-horizontal-outline' : item.type === 'EXPIRY' ? 'alert-circle-outline' : item.type === 'PRICE_UPDATE' ? 'pricetag-outline' : item.type === 'STOCK_IMPORT' ? 'download-outline' : item.type === 'STAFF_PERMISSION' ? 'shield-checkmark-outline' : 'notifications-outline'}
                     size={20}
-                    color={Colors.primary}
+                    color={!item.isRead ? '#DC2626' : Colors.primary}
                   />
                 </View>
                 <View style={styles.itemBody}>
                   <View style={styles.itemTitleRow}>
-                    <Text style={styles.itemTitle} numberOfLines={1}>{item.title}</Text>
+                    <Text style={[styles.itemTitle, !item.isRead && styles.unreadTitle]} numberOfLines={1}>{item.title}</Text>
                     {!item.isRead && <View style={styles.unreadDot} />}
                   </View>
                   <Text style={styles.message}>{item.message}</Text>
@@ -256,14 +256,15 @@ const styles = StyleSheet.create({
   emptyContent: { flexGrow: 1, justifyContent: 'center' },
   list: { paddingHorizontal: 16, paddingVertical: 12 },
   item: { flexDirection: 'row', gap: 12, padding: 14, marginBottom: 10, borderRadius: 14, backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.borderLight },
-  unreadItem: { borderColor: Colors.primaryBorder, backgroundColor: '#FBFEFC' },
+  unreadItem: { borderColor: '#FECACA', backgroundColor: '#FEF2F2' },
   selectedItem: { borderColor: Colors.primary, backgroundColor: Colors.primaryLight },
   iconWrap: { width: 40, height: 40, borderRadius: 12, backgroundColor: Colors.borderLight, alignItems: 'center', justifyContent: 'center' },
-  unreadIconWrap: { backgroundColor: Colors.primaryLight },
+  unreadIconWrap: { backgroundColor: '#FEE2E2' },
   itemBody: { flex: 1 },
   itemTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   itemTitle: { flex: 1, fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
-  unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.primary },
+  unreadTitle: { color: '#B91C1C' },
+  unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#DC2626' },
   checkboxWrap: { width: 24, alignItems: 'center', justifyContent: 'center' },
   message: { marginTop: 5, fontSize: 13, lineHeight: 19, color: Colors.textSecondary },
   time: { marginTop: 7, fontSize: 11, color: Colors.textMuted },

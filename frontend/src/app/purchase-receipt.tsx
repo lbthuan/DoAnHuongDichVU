@@ -13,13 +13,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Colors } from '../constants/Colors';
-import { productImage } from '../constants/productImages';
 import { useApp } from '../context/AppContext';
 import { InventoryItem } from '../types';
 import { formatCurrency, formatDate } from '../utils/format';
 import { getLastImportPrice, ItemPickerModal } from '../components/purchase/ItemPickerModal';
 import { NewProductDraft, NewProductModal } from '../components/purchase/NewProductModal';
+import { cacheProductImage, useProductImage } from '../hooks/useProductImage';
 import { purchaseDraftService } from '../services/api/purchaseDraftService';
+import { ApiError } from '../services/api/apiClient';
 import {
   PurchaseSuccessView,
   ReceiptSummary,
@@ -60,8 +61,11 @@ const SUPPLIER_BY_CATEGORY: Record<string, string> = {
   'Hóa phẩm': SUPPLIERS[3],
 };
 
-let receiptSequence = 126;
-const nextReceiptCode = (): string => `PN-0${receiptSequence++}`;
+const nextReceiptCode = (): string => {
+  const timePart = Date.now().toString(36).toUpperCase().slice(-5).padStart(5, '0');
+  const randomPart = Math.floor(Math.random() * 36 ** 3).toString(36).toUpperCase().padStart(3, '0');
+  return `PN-${timePart}${randomPart}`;
+};
 
 let lineSequence = 0;
 const nextLineKey = (): string => `pl-${++lineSequence}`;
@@ -82,12 +86,15 @@ interface PurchaseLine {
   sellingPrice?: number;
   category?: string;
   barcode?: string;
+  capacityWeight?: string;
+  appearanceDescription?: string;
+  imageBase64?: string;
+  imageMimeType?: string;
 }
 
 const lineFromItem = (
   item: InventoryItem,
-  quantity = DEFAULT_QUANTITY,
-  canViewPrices = false
+  quantity = DEFAULT_QUANTITY
 ): PurchaseLine => ({
   key: nextLineKey(),
   sku: item.sku,
@@ -95,7 +102,8 @@ const lineFromItem = (
   unit: item.unit,
   stock: item.currentStock,
   quantity,
-  priceDigits: canViewPrices ? String(getLastImportPrice(item) ?? '') : '',
+  // Giá nhập của lần trước: mỗi lần nhập có thể khác nên điền sẵn để sửa nếu cần.
+  priceDigits: String(getLastImportPrice(item) ?? ''),
   supplier: SUPPLIER_BY_CATEGORY[item.category] ?? SUPPLIERS[0],
   category: item.category,
 });
@@ -109,19 +117,19 @@ export default function PurchaseScreen() {
     transfers,
     submitPurchase,
     updatePurchase,
-    can,
   } = useApp();
-  const canViewPrices = can('pricing');
 
   /* Tham số do màn chọn mặt hàng truyền sang: mã sản phẩm vừa bấm, hoặc tên cần tạo mới */
   const params = useLocalSearchParams<{
     sku?: string;
     newName?: string;
+    barcode?: string;
     draftId?: string;
     editId?: string;
   }>();
   const initialSku = typeof params.sku === 'string' ? params.sku : undefined;
   const initialNewName = typeof params.newName === 'string' ? params.newName : '';
+  const initialBarcode = typeof params.barcode === 'string' ? params.barcode : '';
   /** Nháp đang mở lại từ danh sách nháp đã lưu */
   const draftParam = typeof params.draftId === 'string' ? params.draftId : undefined;
   /** Phiếu nhập đã lưu đang sửa (nhập sai số lượng/giá) */
@@ -161,7 +169,7 @@ export default function PurchaseScreen() {
           // Tồn hiện tại đã gồm lần nhập này → lùi lại để hiện đúng "trước → sau".
           stock: Math.max(0, (row?.currentStock ?? item.quantity) - item.quantity),
           quantity: item.quantity,
-          priceDigits: canViewPrices ? String(item.importPrice ?? '') : '',
+          priceDigits: String(item.importPrice ?? ''),
           expiryDate: item.expiryDate,
           supplier: SUPPLIER_BY_CATEGORY[row?.category ?? ''] ?? SUPPLIERS[0],
           category: row?.category,
@@ -173,12 +181,13 @@ export default function PurchaseScreen() {
           (item) => item.sku === initialSku && item.branchId === currentBranch.id
         )
       : undefined;
-    if (picked) return [lineFromItem(picked, 1, canViewPrices)];
+    if (picked) return [lineFromItem(picked, 1)];
     /* Phiếu mới hoàn toàn: không tự điền sẵn mặt hàng nào */
     return [];
   });
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [formOpen, setFormOpen] = useState(!!initialNewName && canViewPrices);
+  // Tạo sản phẩm mới chỉ cần quyền nhập hàng; giá bán do hệ thống tự tính.
+  const [formOpen, setFormOpen] = useState(!!initialNewName || !!initialBarcode);
   const [pendingName, setPendingName] = useState(initialNewName);
   const [supplierPickerKey, setSupplierPickerKey] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ReceiptSummary | null>(null);
@@ -203,10 +212,15 @@ export default function PurchaseScreen() {
         const draft = drafts.find((entry) => entry.id === draftParam);
         if (!draft) return;
         draftIdRef.current = draft.id;
-        setCode(draft.code);
+        setCode(draft.code.length === 11 ? draft.code : nextReceiptCode());
         setBranchId(draft.branchId);
         setReceiver(draft.receiverName);
         setNote(draft.note ?? '');
+        draft.lines.forEach((line) => {
+          if (line.imageBase64) {
+            cacheProductImage(line.sku, line.imageMimeType ?? 'image/jpeg', line.imageBase64);
+          }
+        });
         setLines(draft.lines.map((line, index) => ({ ...line, key: `draft-${index}` })));
         setDraftState('saved');
       })
@@ -246,13 +260,16 @@ export default function PurchaseScreen() {
     return () => clearTimeout(timer);
   }, [branchId, code, draftLoading, editNote, lines, note, receipt, receiver, submitting]);
 
+  // Mã sản phẩm gợi ý: lấy số lớn nhất trong kho và trong các dòng đang có,
+  // để thêm 2 sản phẩm mới trong cùng phiếu không bị trùng mã.
   const nextSku = useMemo(() => {
-    const max = inventory.reduce((acc, item) => {
-      const match = /^SP-(\d+)$/.exec(item.sku);
+    const skus = [...inventory.map((item) => item.sku), ...lines.map((line) => line.sku)];
+    const max = skus.reduce((acc, sku) => {
+      const match = /^SP-(\d+)$/.exec(sku);
       return match ? Math.max(acc, Number(match[1])) : acc;
     }, 0);
     return `SP-${String(max + 1).padStart(3, '0')}`;
-  }, [inventory]);
+  }, [inventory, lines]);
 
   const totalQuantity = lines.reduce((sum, line) => sum + line.quantity, 0);
   const totalAmount = lines.reduce(
@@ -265,10 +282,23 @@ export default function PurchaseScreen() {
     lines.every(
       (line) =>
         line.quantity > 0 &&
-        // Tài khoản không có quyền giá: giữ nguyên giá nhập đã lưu, chỉ sửa số lượng.
-        (editNote && !canViewPrices ? true : Number(line.priceDigits) > 0) &&
+        Number(line.priceDigits) > 0 &&
         validExpiryDate(line.expiryDate)
     );
+
+  /** Lý do chưa lưu được phiếu: báo rõ thay vì để nút bấm không phản hồi. */
+  const saveBlockReason = (): string | null => {
+    if (submitting) return 'Đang lưu phiếu, vui lòng chờ.';
+    if (lines.length === 0) return 'Phiếu chưa có mặt hàng nào.';
+    if (lines.some((line) => line.quantity <= 0)) return 'Số lượng nhập phải lớn hơn 0.';
+    if (lines.some((line) => !(Number(line.priceDigits) > 0))) {
+      return 'Nhập giá nhập kho (lớn hơn 0) cho mọi mặt hàng.';
+    }
+    if (lines.some((line) => !validExpiryDate(line.expiryDate))) {
+      return 'Ngày hết hạn phải là ngày hợp lệ từ hôm nay (YYYY-MM-DD).';
+    }
+    return null;
+  };
 
   const selectBranch = (id: string) => {
     setBranchId(id);
@@ -299,7 +329,7 @@ export default function PurchaseScreen() {
     if (existing) {
       updateLine(existing.key, { quantity: Math.min(MAX_QUANTITY, existing.quantity + 1) });
     } else {
-      setLines((prev) => [...prev, lineFromItem(item, 1, canViewPrices)]);
+      setLines((prev) => [...prev, lineFromItem(item, 1)]);
     }
     setPickerOpen(false);
   };
@@ -322,6 +352,9 @@ export default function PurchaseScreen() {
   };
 
   const handleAddNewProduct = (draft: NewProductDraft) => {
+    if (draft.imageBase64) {
+      cacheProductImage(draft.sku, draft.imageMimeType ?? 'image/jpeg', draft.imageBase64);
+    }
     setLines((prev) => [
       ...prev,
       {
@@ -337,6 +370,10 @@ export default function PurchaseScreen() {
         sellingPrice: draft.sellingPrice,
         category: draft.category,
         barcode: draft.barcode,
+        capacityWeight: draft.capacityWeight,
+        appearanceDescription: draft.appearanceDescription,
+        imageBase64: draft.imageBase64,
+        imageMimeType: draft.imageMimeType,
       },
     ]);
     setFormOpen(false);
@@ -357,9 +394,7 @@ export default function PurchaseScreen() {
           lines: lines.map((line) => ({
             itemId: line.itemId ?? '',
             quantity: line.quantity,
-            ...(canViewPrices
-              ? { importPrice: Number(line.priceDigits) || undefined }
-              : {}),
+            importPrice: Number(line.priceDigits) || undefined,
           })),
         });
         if (router.canGoBack()) router.back();
@@ -372,9 +407,12 @@ export default function PurchaseScreen() {
       return;
     }
 
-    const newLines = lines.filter((line) => line.isNew);
+    // SKU đã có trong kho thì nhập vào sản phẩm cũ, không gửi như sản phẩm mới.
+    const knownSkus = new Set(inventory.map((item) => item.sku));
+    const newLines = lines.filter((line) => line.isNew && !knownSkus.has(line.sku));
+    let savedCode = code;
     try {
-      await submitPurchase({
+      const purchaseInput = {
         code,
         branchId,
         receiverName: receiver,
@@ -386,6 +424,10 @@ export default function PurchaseScreen() {
           unit: line.unit,
           price: line.sellingPrice ?? Math.round((Number(line.priceDigits) || 0) * 1.6),
           barcode: line.barcode,
+          capacityWeight: line.capacityWeight,
+          appearanceDescription: line.appearanceDescription,
+          imageBase64: line.imageBase64,
+          imageMimeType: line.imageMimeType,
         })),
         lines: lines.map((line) => ({
           sku: line.sku,
@@ -395,7 +437,15 @@ export default function PurchaseScreen() {
           expiryDate: line.expiryDate?.trim() || undefined,
           supplier: line.supplier,
         })),
-      });
+      };
+      try {
+        await submitPurchase(purchaseInput);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.code !== 'CODE_ALREADY_EXISTS') throw error;
+        savedCode = nextReceiptCode();
+        setCode(savedCode);
+        await submitPurchase({ ...purchaseInput, code: savedCode });
+      }
 
       // Lưu phiếu xong (hoàn tất) → bỏ nháp đã lưu của phiếu này.
       finishedRef.current = true;
@@ -410,7 +460,7 @@ export default function PurchaseScreen() {
       }
 
       setReceipt({
-        code,
+        code: savedCode,
         dateLabel: RECEIPT_DATE,
         branchName: selectedBranch.name,
         receiver,
@@ -427,8 +477,14 @@ export default function PurchaseScreen() {
           isNew: !!line.isNew,
         })),
       });
-    } catch {
-      // Lỗi đã được ToastContext hiển thị
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'CODE_ALREADY_EXISTS') {
+        Alert.alert(
+          'Mã phiếu vẫn bị trùng',
+          'Không thể tạo mã phiếu mới tự động. Vui lòng thử lưu lại.'
+        );
+      }
+      // Các lỗi khác đã được ToastContext hiển thị.
     } finally {
       setSubmitting(false);
     }
@@ -436,11 +492,15 @@ export default function PurchaseScreen() {
 
   /** Bắt buộc xác nhận trước khi ghi phiếu nhập và cập nhật tồn kho. */
   const handleSave = () => {
-    if (!canSave) return;
+    const blocked = saveBlockReason();
+    if (blocked) {
+      Alert.alert('Chưa lưu được phiếu', blocked);
+      return;
+    }
     const actionLabel = editNote ? 'Cập nhật phiếu nhập?' : 'Lưu phiếu nhập kho?';
     Alert.alert(
       actionLabel,
-      `${lines.length} mặt hàng · ${totalQuantity} đơn vị\n${canViewPrices ? `Tổng tiền ${formatCurrency(totalAmount)}\n` : ''}Tồn kho ${
+      `${lines.length} mặt hàng · ${totalQuantity} đơn vị\nTổng tiền ${formatCurrency(totalAmount)}\nTồn kho ${
         editNote ? 'sẽ điều chỉnh theo chênh lệch' : 'sẽ tăng ngay theo phiếu'
       }.`,
       [
@@ -534,7 +594,9 @@ export default function PurchaseScreen() {
           </Text>
         </View>
         <View style={styles.codePill}>
-          <Text style={styles.codeText}>{code}</Text>
+          <Text style={styles.codeText} numberOfLines={1} ellipsizeMode="middle">
+            {code}
+          </Text>
         </View>
       </View>
 
@@ -653,9 +715,7 @@ export default function PurchaseScreen() {
             </View>
             <Text style={styles.emptyTitle}>Phiếu nhập đang trống</Text>
                     <Text style={styles.emptyDesc}>
-                      {canViewPrices
-                        ? 'Chọn mặt hàng đã có trong kho hoặc tạo sản phẩm mới để bắt đầu nhập hàng.'
-                        : 'Chọn mặt hàng đã có trong danh mục để bắt đầu nhập hàng.'}
+              Chọn mặt hàng đã có trong kho hoặc tạo sản phẩm mới để bắt đầu nhập hàng.
             </Text>
             <TouchableOpacity
               style={styles.emptyBtn}
@@ -790,7 +850,7 @@ export default function PurchaseScreen() {
                       onChangeText={(text) =>
                         updateLine(line.key, { priceDigits: onlyDigits(text) })
                       }
-                      editable={!editNote || canViewPrices}
+                      editable
                       keyboardType="number-pad"
                       placeholder="0"
                       placeholderTextColor={Colors.textMuted}
@@ -900,7 +960,6 @@ export default function PurchaseScreen() {
           <TouchableOpacity
             style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
             activeOpacity={0.85}
-            disabled={!canSave}
             onPress={handleSave}
           >
             <Text style={styles.saveText}>
@@ -923,6 +982,7 @@ export default function PurchaseScreen() {
       {formOpen && (
         <NewProductModal
           initialName={pendingName}
+          initialBarcode={initialBarcode}
           nextSku={nextSku}
           onClose={handleFormClose}
           onSubmit={handleAddNewProduct}
@@ -933,7 +993,7 @@ export default function PurchaseScreen() {
 }
 
 const ItemThumb: React.FC<{ sku: string; size?: number }> = ({ sku, size = 44 }) => {
-  const source = productImage(sku);
+  const source = useProductImage(sku);
   if (!source) {
     return (
       <View style={[styles.thumb, styles.thumbEmpty, { width: size, height: size }]}>
@@ -980,6 +1040,7 @@ const styles = StyleSheet.create({
   },
   headerText: {
     flex: 1,
+    minWidth: 0,
     marginLeft: 12,
   },
   headerTitle: {
@@ -994,6 +1055,10 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   codePill: {
+    width: 112,
+    flexShrink: 0,
+    marginLeft: 8,
+    alignItems: 'center',
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 10,

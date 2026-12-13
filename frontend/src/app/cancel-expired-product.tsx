@@ -16,7 +16,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { Colors } from '../constants/Colors';
-import { productImage } from '../constants/productImages';
+import { useProductImage } from '../hooks/useProductImage';
 import { useApp } from '../context/AppContext';
 import { inventoryService } from '../services/api/inventoryService';
 
@@ -212,7 +212,7 @@ export default function CancelExpiredProductScreen() {
     );
   };
 
-  const imageSource = item ? productImage(item.sku) : null;
+  const imageSource = useProductImage(item?.sku ?? '');
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>

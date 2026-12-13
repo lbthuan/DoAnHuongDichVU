@@ -63,7 +63,7 @@ test('Staff cannot adjust prices even when a stale permission row is enabled', a
   );
 });
 
-test('Staff inventory responses omit sale and import prices', async () => {
+test('Staff inventory responses omit sale price but keep import price', async () => {
   const db = {
     async all() {
       return [{
@@ -87,5 +87,6 @@ test('Staff inventory responses omit sale and import prices', async () => {
   const result = await listInventory(db, staff, {});
 
   assert.equal('price' in result.data[0], false);
-  assert.equal('lastImportPrice' in result.data[0], false);
+  // Giá nhập của từng lần nhập không phải dữ liệu mật: mọi tài khoản xem được.
+  assert.equal(result.data[0].lastImportPrice, 1500);
 });

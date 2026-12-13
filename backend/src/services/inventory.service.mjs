@@ -10,12 +10,15 @@ import {
   addStock,
   createInventoryRow,
   findInventoryById,
+  findProductByBarcode,
+  findProductImageBySku,
   findProduct,
   insertProduct,
   listBranches,
   listInventory,
   subtractStock,
   updateProductCostPrice,
+  updateProductDetails,
   updateProductPrice,
 } from '../repositories/catalog.repository.mjs';
 import {
@@ -38,10 +41,87 @@ const asInt = (value) => {
 
 export const list = async (db, auth, query) => {
   const data = await listInventory(db, effectiveBranchId(auth, query.branchId));
+  // Giá bán vẫn ẩn với tài khoản không có quyền giá; giá nhập thì mọi tài khoản xem được.
   if (await hasPermission(db, auth, 'pricing')) return { data };
   return {
-    data: data.map(({ price, lastImportPrice, ...item }) => item),
+    data: data.map(({ price, ...item }) => item),
   };
+};
+
+export const findByBarcode = async (db, _auth, barcode) => {
+  if (typeof barcode !== 'string' || barcode.length === 0) {
+    throw badRequest('Mã vạch không hợp lệ.');
+  }
+  return { data: await findProductByBarcode(db, barcode) };
+};
+
+export const getProductImage = async (db, _auth, sku) => ({
+  data: await findProductImageBySku(db, asText(sku)),
+});
+
+export const editProduct = async (db, auth, sku, body) => {
+  if (!(await hasPermission(db, auth, 'products'))) {
+    throw forbidden('Tài khoản không có quyền chỉnh sửa sản phẩm.');
+  }
+  const normalizedSku = asText(sku);
+  const product = await findProduct(db, normalizedSku);
+  if (!product) throw notFound(`Không tìm thấy sản phẩm có mã ${normalizedSku}.`);
+
+  const name = asText(body?.name);
+  const category = asText(body?.category);
+  const unit = asText(body?.unit);
+  const barcode = asText(body?.barcode);
+  const capacityWeight = asText(body?.capacityWeight);
+  const appearanceDescription = asText(body?.appearanceDescription);
+  const minThreshold = Number(body?.minThreshold);
+  if (!name || name.length > 160) {
+    throw badRequest('Tên sản phẩm không hợp lệ.', { name: 'Bắt buộc, tối đa 160 ký tự' });
+  }
+  if (!category || category.length > 50) {
+    throw badRequest('Danh mục không hợp lệ.', { category: 'Bắt buộc, tối đa 50 ký tự' });
+  }
+  if (!unit || unit.length > 20) {
+    throw badRequest('Đơn vị không hợp lệ.', { unit: 'Bắt buộc, tối đa 20 ký tự' });
+  }
+  if (barcode.length > 50) throw badRequest('Mã vạch quá dài.', { barcode: 'Tối đa 50 ký tự' });
+  if (capacityWeight.length > 80) {
+    throw badRequest('Dung tích/khối lượng tối đa 80 ký tự.', { capacityWeight: 'Tối đa 80 ký tự' });
+  }
+  if (appearanceDescription.length > 300) {
+    throw badRequest('Mô tả ngoại hình tối đa 300 ký tự.', { appearanceDescription: 'Tối đa 300 ký tự' });
+  }
+  if (!Number.isInteger(minThreshold) || minThreshold < 0 || minThreshold > 1_000_000) {
+    throw badRequest('Ngưỡng tồn kho không hợp lệ.', { minThreshold: 'Nhập số nguyên từ 0 đến 1.000.000' });
+  }
+
+  if (barcode) {
+    const duplicate = await db.get('SELECT sku FROM products WHERE barcode = ? AND sku <> ?', barcode, normalizedSku);
+    if (duplicate) {
+      throw new AppError(409, 'BARCODE_ALREADY_EXISTS', 'Mã vạch này đã được dùng cho sản phẩm khác.', {
+        barcode: 'Mã vạch đã tồn tại',
+      });
+    }
+  }
+
+  const imageBase64 = typeof body?.imageBase64 === 'string' ? body.imageBase64 : '';
+  const imageMimeType = typeof body?.imageMimeType === 'string' ? body.imageMimeType : '';
+  if (imageBase64.length > 12_000_000) throw badRequest('Ảnh sản phẩm quá lớn.');
+  if (imageBase64 && !['image/jpeg', 'image/png', 'image/webp'].includes(imageMimeType)) {
+    throw badRequest('Định dạng ảnh chỉ hỗ trợ JPEG, PNG hoặc WebP.');
+  }
+
+  const changed = await updateProductDetails(db, normalizedSku, {
+    name,
+    category,
+    unit,
+    barcode,
+    capacityWeight,
+    appearanceDescription,
+    minThreshold,
+    ...(imageBase64 ? { imageBase64, imageMimeType } : {}),
+  });
+  if (!changed) throw notFound(`Không tìm thấy sản phẩm có mã ${normalizedSku}.`);
+  return { data: await findProduct(db, normalizedSku), message: 'Đã cập nhật thông tin sản phẩm.' };
 };
 
 /**
@@ -122,8 +202,9 @@ export const purchaseReceipt = async (db, auth, body) => {
 
     const branches = await listBranches(tx);
     const rawProducts = Array.isArray(body.newProducts) ? body.newProducts : [];
-    if (rawProducts.length > 0 && !(await hasPermission(tx, auth, 'pricing'))) {
-      throw forbidden('Cần quyền chỉnh giá để tạo sản phẩm mới có giá bán.');
+    // Tạo sản phẩm mới khi nhập hàng chỉ cần quyền nhập hàng; giá bán do hệ thống tính.
+    if (rawProducts.length > 0 && !(await hasPermission(tx, auth, 'import'))) {
+      throw forbidden('Cần quyền nhập hàng để tạo sản phẩm mới.');
     }
 
     const newProducts = [];
@@ -136,9 +217,10 @@ export const purchaseReceipt = async (db, auth, body) => {
         });
       }
       if (await findProduct(tx, sku)) {
-        throw new AppError(409, 'SKU_ALREADY_EXISTS', `Mã SKU ${sku} đã tồn tại.`, {
-          [`newProducts.${index}.sku`]: 'SKU đã tồn tại',
-        });
+        // SKU đã có trong danh mục (thường do app gợi ý mã trùng): nhập vào sản phẩm
+        // đã có thay vì chặn cả phiếu.
+        console.warn(`[inventory] SKU ${sku} đã tồn tại, nhập vào sản phẩm cũ.`);
+        continue;
       }
       const price = Number(raw?.price ?? 0);
       if (!Number.isFinite(price) || price < 0) {
@@ -146,7 +228,7 @@ export const purchaseReceipt = async (db, auth, body) => {
           [`newProducts.${index}.price`]: 'Phải là số >= 0',
         });
       }
-      const barcode = asText(raw?.barcode);
+      const barcode = typeof raw?.barcode === 'string' ? raw.barcode : '';
       if (barcode) {
         const duplicated = await tx.get('SELECT sku FROM products WHERE barcode = ?', barcode);
         if (duplicated) {
@@ -155,6 +237,30 @@ export const purchaseReceipt = async (db, auth, body) => {
           });
         }
       }
+      const capacityWeight = asText(raw?.capacityWeight);
+      if (capacityWeight.length > 80) {
+        throw badRequest('Dung tích hoặc khối lượng tối đa 80 ký tự.', {
+          [`newProducts.${index}.capacityWeight`]: 'Tối đa 80 ký tự',
+        });
+      }
+      const appearanceDescription = asText(raw?.appearanceDescription);
+      if (appearanceDescription.length > 300) {
+        throw badRequest('Mô tả ngoại hình tối đa 300 ký tự.', {
+          [`newProducts.${index}.appearanceDescription`]: 'Tối đa 300 ký tự',
+        });
+      }
+      const imageBase64 = typeof raw?.imageBase64 === 'string' ? raw.imageBase64 : '';
+      const imageMimeType = typeof raw?.imageMimeType === 'string' ? raw.imageMimeType : '';
+      if (imageBase64.length > 12_000_000) {
+        throw badRequest('Ảnh sản phẩm quá lớn.', {
+          [`newProducts.${index}.imageBase64`]: 'Ảnh phải nhỏ hơn 9 MB',
+        });
+      }
+      if (imageBase64 && !['image/jpeg', 'image/png', 'image/webp'].includes(imageMimeType)) {
+        throw badRequest('Định dạng ảnh sản phẩm không được hỗ trợ.', {
+          [`newProducts.${index}.imageMimeType`]: 'Chỉ hỗ trợ JPEG, PNG hoặc WebP',
+        });
+      }
       newProducts.push({
         sku,
         name,
@@ -162,6 +268,9 @@ export const purchaseReceipt = async (db, auth, body) => {
         unit: asText(raw?.unit) || 'cái',
         price: Math.round(price),
         ...(barcode ? { barcode } : {}),
+        ...(capacityWeight ? { capacityWeight } : {}),
+        ...(appearanceDescription ? { appearanceDescription } : {}),
+        ...(imageBase64 ? { imageBase64, imageMimeType } : {}),
         minThreshold: 10,
       });
     }
@@ -287,9 +396,7 @@ export const purchaseReceipt = async (db, auth, body) => {
       `   ↳ phiếu nhập ${code}: ${items.map((item) => `${item.itemName} +${item.quantity}`).join(', ')}`
     );
 
-    const receiptNote = (await hasPermission(tx, auth, 'pricing'))
-      ? note
-      : { ...note, items: note.items.map(({ importPrice, ...item }) => item) };
+    const receiptNote = note;
     return {
       receipt: {
         data: { receiptId: newId('pr'), code, note: receiptNote },
@@ -461,12 +568,7 @@ export const updatePurchaseReceipt = async (db, auth, receiptId, body) =>
     });
 
     const updated = await getTransfer(tx, note.id);
-    const data = (await hasPermission(tx, auth, 'pricing'))
-      ? updated
-      : {
-          ...updated,
-          items: updated.items.map(({ importPrice, ...item }) => item),
-        };
+    const data = updated;
 
     console.log(
       `   ↳ sửa phiếu nhập ${note.code}: ${changes

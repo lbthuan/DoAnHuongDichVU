@@ -62,6 +62,7 @@ export const accountRoleOf = (role) =>
 export const INVENTORY_SELECT = `
   SELECT i.id, i.branch_id, i.sku, i.quantity, i.updated_at,
          p.name, p.unit, p.price, p.category, p.min_threshold, p.barcode,
+         p.capacity_weight, p.appearance_description,
          latest_import.import_price AS last_import_price
   FROM inventory i
   JOIN products p ON p.sku = i.sku
@@ -91,6 +92,8 @@ export const mapProduct = (row) => ({
   unit: row.unit,
   price: row.price,
   ...(row.barcode ? { barcode: row.barcode } : {}),
+  ...(row.capacity_weight ? { capacityWeight: row.capacity_weight } : {}),
+  ...(row.appearance_description ? { appearanceDescription: row.appearance_description } : {}),
   minThreshold: row.min_threshold,
   imageFile: row.image_file,
 });
@@ -107,6 +110,8 @@ export const mapInventory = (row) => ({
   category: row.category,
   ...(row.last_import_price != null ? { lastImportPrice: row.last_import_price } : {}),
   ...(row.barcode ? { barcode: row.barcode } : {}),
+  ...(row.capacity_weight ? { capacityWeight: row.capacity_weight } : {}),
+  ...(row.appearance_description ? { appearanceDescription: row.appearance_description } : {}),
   isLowStock: row.quantity <= row.min_threshold,
 });
 

@@ -15,6 +15,10 @@ export interface PurchaseDraftLine {
   sellingPrice?: number;
   category?: string;
   barcode?: string;
+  imageBase64?: string;
+  imageMimeType?: string;
+  capacityWeight?: string;
+  appearanceDescription?: string;
 }
 
 export interface PurchaseDraft {

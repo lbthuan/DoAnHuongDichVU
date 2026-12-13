@@ -25,8 +25,10 @@ import { InventorySummaryCard } from '../../../components/inventory/InventorySum
 import { InventoryRow } from '../../../components/inventory/InventoryRow';
 import { StockTransferCard } from '../../../components/inventory/StockTransferCard';
 import { ShortageReportModal } from '../../../components/inventory/ShortageReportModal';
+import { ProductDetailsModal } from '../../../components/inventory/ProductDetailsModal';
 import { StockTransferNote } from '../../../types';
 import { inventoryService } from '../../../services/api/inventoryService';
+import { USE_MOCK } from '../../../services/api/config';
 
 type InventoryTab = 'STOCK' | 'TRANSFERS';
 type StockFilter = 'ALL' | StockLevel;
@@ -71,6 +73,7 @@ export default function InventoryScreen() {
   const [refreshing, setRefreshing] = useState(false);
   /** Phiếu đang mở form báo thiếu */
   const [shortageTarget, setShortageTarget] = useState<StockTransferNote | null>(null);
+  const [productDetailsTarget, setProductDetailsTarget] = useState<(typeof inventory)[number] | null>(null);
   const [dragItem, setDragItem] = useState<(typeof inventory)[number] | null>(null);
   const [dropZone, setDropZone] = useState<{ top: number; bottom: number } | null>(null);
   /** Số nháp hủy hàng đang chờ làm tiếp */
@@ -322,6 +325,7 @@ export default function InventoryScreen() {
                 <InventoryRow
                   key={item.id}
                   item={item}
+                  onPress={setProductDetailsTarget}
                   onDragStart={(selected) => setDragItem(selected)}
                   onDragMove={(absoluteY) => setIsOverDropZone(!!dropZone && absoluteY >= dropZone.top && absoluteY <= dropZone.bottom)}
                   onDragEnd={finishProductDrag}
@@ -385,6 +389,20 @@ export default function InventoryScreen() {
           }
         }}
       />
+
+      {productDetailsTarget && (
+        <ProductDetailsModal
+          item={productDetailsTarget}
+          canEdit={can('products') && !USE_MOCK}
+          readOnlyReason={
+            USE_MOCK
+              ? 'Chưa kết nối backend nên không thể lưu chỉnh sửa sản phẩm.'
+              : 'Bạn chưa được cấp quyền chỉnh sửa sản phẩm.'
+          }
+          onClose={() => setProductDetailsTarget(null)}
+          onSaved={refreshAll}
+        />
+      )}
 
       {tab === 'STOCK' && (
         <PagerFooter

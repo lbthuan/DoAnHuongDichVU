@@ -10,6 +10,7 @@ export const SERVICE_URLS = {
   AUTH: process.env.EXPO_PUBLIC_AUTH_SERVICE_URL?.replace(/\/+$/, '') || GATEWAY_URL,
   DASHBOARD: process.env.EXPO_PUBLIC_REPORT_SERVICE_URL?.replace(/\/+$/, '') || GATEWAY_URL,
   ORDERS: process.env.EXPO_PUBLIC_ORDER_SERVICE_URL?.replace(/\/+$/, '') || GATEWAY_URL,
+  CATALOG: process.env.EXPO_PUBLIC_CATALOG_SERVICE_URL?.replace(/\/+$/, '') || GATEWAY_URL,
   INVENTORY: process.env.EXPO_PUBLIC_INVENTORY_SERVICE_URL?.replace(/\/+$/, '') || GATEWAY_URL,
   STAFF: process.env.EXPO_PUBLIC_STAFF_SERVICE_URL?.replace(/\/+$/, '') || GATEWAY_URL,
   NOTIFICATIONS: GATEWAY_URL,

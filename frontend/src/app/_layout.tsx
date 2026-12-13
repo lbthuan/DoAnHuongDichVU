@@ -12,7 +12,8 @@ export default function RootLayout() {
         <ToastProvider>
           <AppProvider>
           <StatusBar style="dark" />
-          <Stack screenOptions={{ headerShown: false }}>
+          {/* Mặc định là màn thường (card); các màn dưới đây tự đặt presentation: 'modal'. */}
+          <Stack screenOptions={{ headerShown: false, presentation: 'card' }}>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="login" options={{ headerShown: false }} />
             <Stack.Screen
@@ -27,9 +28,10 @@ export default function RootLayout() {
               name="price-adjust"
               options={{ headerShown: false, presentation: 'modal' }}
             />
+            {/* Màn Nhập hàng mở toàn màn hình (không dùng modal để tránh hở khoảng trống trên). */}
             <Stack.Screen
               name="purchase"
-              options={{ headerShown: false, presentation: 'modal' }}
+              options={{ headerShown: false, presentation: 'card' }}
             />
             <Stack.Screen name="purchase-receipt" options={{ headerShown: false }} />
             <Stack.Screen name="purchase-history" options={{ headerShown: false }} />

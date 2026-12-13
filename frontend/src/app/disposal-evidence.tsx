@@ -5,6 +5,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../constants/Colors';
 import { EmptyState } from '../components/common/EmptyState';
+import { ImageViewerModal } from '../components/common/ImageViewerModal';
 import { inventoryService } from '../services/api/inventoryService';
 import type { DisposalEvidence } from '../services/api/inventoryService';
 import { formatDateTime } from '../utils/format';
@@ -14,6 +15,7 @@ export default function DisposalEvidenceScreen() {
   const { id = '', code = '' } = useLocalSearchParams<{ id: string; code?: string }>();
   const [files, setFiles] = useState<DisposalEvidence[]>([]);
   const [loading, setLoading] = useState(true);
+  const [preview, setPreview] = useState<DisposalEvidence | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -55,19 +57,36 @@ export default function DisposalEvidenceScreen() {
           />
         ) : (
           files.map((file) => (
-            <View key={file.id} style={styles.card}>
+            <TouchableOpacity
+              key={file.id}
+              style={styles.card}
+              activeOpacity={0.85}
+              onPress={() => setPreview(file)}
+              accessibilityRole="button"
+              accessibilityLabel={`Xem to ảnh ${file.fileName}`}
+            >
               <Image
                 source={{ uri: `data:${file.mimeType};base64,${file.dataBase64}` }}
                 style={styles.image}
                 resizeMode="cover"
               />
+              <View style={styles.zoomIcon}>
+                <Ionicons name="expand-outline" size={16} color="#FFFFFF" />
+              </View>
               <Text style={styles.fileName}>{file.fileName}</Text>
               <Text style={styles.meta}>{formatDateTime(file.createdAt)}</Text>
-            </View>
+            </TouchableOpacity>
           ))
         )}
         <View style={styles.bottomSpacer} />
       </ScrollView>
+
+      <ImageViewerModal
+        visible={!!preview}
+        uri={preview ? `data:${preview.mimeType};base64,${preview.dataBase64}` : null}
+        title={preview?.fileName}
+        onClose={() => setPreview(null)}
+      />
     </SafeAreaView>
   );
 }
@@ -82,6 +101,17 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 16 },
   card: { backgroundColor: Colors.surface, borderRadius: 16, borderWidth: 1, borderColor: Colors.border, padding: 10, marginBottom: 10 },
   image: { width: '100%', height: 240, borderRadius: 12, backgroundColor: '#EEF2EE' },
+  zoomIcon: {
+    position: 'absolute',
+    top: 18,
+    right: 18,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+  },
   fileName: { fontSize: 12, fontWeight: '700', color: Colors.textPrimary, marginTop: 8 },
   meta: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
   bottomSpacer: { height: 12 },

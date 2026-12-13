@@ -60,6 +60,8 @@ export interface InventoryItem {
   lastImportPrice?: number;
   category: string; // Danh mục sản phẩm, VD: "Trang phục", "Phụ kiện"
   barcode?: string; // Mã vạch (nếu có)
+  capacityWeight?: string;
+  appearanceDescription?: string;
   isLowStock: boolean;
 }
 

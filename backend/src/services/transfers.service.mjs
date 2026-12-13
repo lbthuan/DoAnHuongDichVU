@@ -8,7 +8,6 @@ import {
   assertCanWrite,
   canAccessBranch,
   effectiveBranchId,
-  hasPermission,
 } from '../middleware/auth.mjs';
 import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import {
@@ -44,13 +43,8 @@ export const list = async (db, auth, query) => {
     type: asText(query.type) || null,
     status: asText(query.status) || null,
   });
-  if (await hasPermission(db, auth, 'pricing')) return { data };
-  return {
-    data: data.map((note) => ({
-      ...note,
-      items: note.items.map(({ importPrice, ...item }) => item),
-    })),
-  };
+  // Giá nhập của từng lần nhập không phải dữ liệu mật: mọi tài khoản đều xem được.
+  return { data };
 };
 
 export const create = async (db, auth, body) => {

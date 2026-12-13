@@ -38,11 +38,27 @@ export const findProductByName = async (db, name) => {
   return row ? mapProduct(row) : null;
 };
 
+export const findProductByBarcode = async (db, barcode) => {
+  const row = await db.get('SELECT * FROM products WHERE barcode = ?', barcode);
+  return row ? mapProduct(row) : null;
+};
+
+export const findProductImageBySku = async (db, sku) => {
+  const row = await db.get(
+    'SELECT image_mime_type, image_base64 FROM products WHERE sku = ?',
+    sku
+  );
+  return row?.image_base64
+    ? { mimeType: row.image_mime_type || 'image/jpeg', base64: row.image_base64 }
+    : null;
+};
+
 export const insertProduct = async (db, product) =>
   db.run(
     `INSERT INTO products
-       (sku, name, category, unit, price, cost_price, barcode, min_threshold, image_file)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (sku, name, category, unit, price, cost_price, barcode, capacity_weight,
+        appearance_description, image_mime_type, image_base64, min_threshold, image_file)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     product.sku,
     product.name,
     product.category,
@@ -50,6 +66,10 @@ export const insertProduct = async (db, product) =>
     product.price,
     product.costPrice ?? null,
     product.barcode ?? null,
+    product.capacityWeight ?? null,
+    product.appearanceDescription ?? null,
+    product.imageMimeType ?? null,
+    product.imageBase64 ?? null,
     product.minThreshold ?? 10,
     `${product.sku.toLowerCase()}.jpg`
   );
@@ -57,6 +77,28 @@ export const insertProduct = async (db, product) =>
 /** Đổi giá bán = cập nhật giá ở danh mục sản phẩm (mọi chi nhánh dùng chung). */
 export const updateProductPrice = async (db, sku, price) =>
   (await db.run('UPDATE products SET price = ? WHERE sku = ?', price, sku)).changes;
+
+export const updateProductDetails = async (db, sku, product) => {
+  const imageSql = product.imageBase64
+    ? ', image_mime_type = ?, image_base64 = ?'
+    : '';
+  const values = [
+    product.name,
+    product.category,
+    product.unit,
+    product.barcode || null,
+    product.capacityWeight || null,
+    product.appearanceDescription || null,
+    product.minThreshold,
+  ];
+  if (product.imageBase64) values.push(product.imageMimeType, product.imageBase64);
+  values.push(sku);
+  return (await db.run(
+    `UPDATE products SET name = ?, category = ?, unit = ?, barcode = ?, capacity_weight = ?,
+       appearance_description = ?, min_threshold = ?${imageSql} WHERE sku = ?`,
+    ...values
+  )).changes;
+};
 
 export const updateProductCostPrice = async (db, sku, costPrice) =>
   (await db.run('UPDATE products SET cost_price = ? WHERE sku = ?', costPrice, sku)).changes;

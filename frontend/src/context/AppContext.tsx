@@ -21,6 +21,7 @@ import {
   MOCK_STOCK_TRANSFERS,
 } from '../services/mockData';
 import {
+  ApiError,
   authService,
   inventoryService,
   orderService,
@@ -91,6 +92,8 @@ interface AppContextType {
     unit: string;
     price: number;
     barcode?: string;
+    capacityWeight?: string;
+    appearanceDescription?: string;
   }) => void;
   submitPurchase: (input: SubmitPurchaseInput) => Promise<void>;
   /** Sửa phiếu nhập đã lưu (nhập sai) — tồn kho điều chỉnh theo chênh lệch */
@@ -540,9 +543,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...item,
           currentStock,
           isLowStock: currentStock <= item.minThreshold,
-          ...(line.importPrice !== undefined && can('pricing')
-            ? { lastImportPrice: line.importPrice }
-            : {}),
+          ...(line.importPrice !== undefined ? { lastImportPrice: line.importPrice } : {}),
         };
       })
     );
@@ -555,6 +556,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     unit: string;
     price: number;
     barcode?: string;
+    capacityWeight?: string;
+    appearanceDescription?: string;
   }) => {
     setInventory((prev) => [
       ...prev,
@@ -569,6 +572,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         price: product.price,
         category: product.category,
         barcode: product.barcode,
+        capacityWeight: product.capacityWeight,
+        appearanceDescription: product.appearanceDescription,
         isLowStock: false,
       })),
     ]);
@@ -597,7 +602,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       showSuccess(res.message ?? `Đã lưu phiếu nhập ${input.code}`);
     } catch (error) {
-      showError(error, 'Không thể lưu phiếu nhập kho.');
+      if (!(error instanceof ApiError && error.code === 'CODE_ALREADY_EXISTS')) {
+        showError(error, 'Không thể lưu phiếu nhập kho.');
+      }
       throw error;
     }
   };

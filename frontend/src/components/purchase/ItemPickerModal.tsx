@@ -16,7 +16,7 @@ import {
 } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../constants/Colors';
-import { productImage } from '../../constants/productImages';
+import { useProductImage } from '../../hooks/useProductImage';
 import { USE_MOCK } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { InventoryItem } from '../../types';
@@ -45,7 +45,8 @@ export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
   onCreateNew,
 }) => {
   const { inventory, can } = useApp();
-  const canViewPrices = can('pricing');
+  /** Tạo sản phẩm mới chỉ cần quyền nhập hàng, không cần quyền xem giá. */
+  const canCreateProduct = can('import');
   const [query, setQuery] = useState('');
 
   const existingKey = existingSkus.join('|');
@@ -85,7 +86,7 @@ export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
               <Text style={styles.headerTitle}>Nhập hàng</Text>
               <Text style={styles.headerSubtitle}>Tìm theo tên hoặc quét mã vạch</Text>
             </View>
-            {canViewPrices && (
+            {canCreateProduct && (
               <TouchableOpacity
                 style={styles.addBtn}
                 activeOpacity={0.85}
@@ -130,11 +131,11 @@ export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
                 </View>
                 <Text style={styles.emptyTitle}>Chưa có “{query.trim()}” trong kho</Text>
                 <Text style={styles.emptyDesc}>
-                  {canViewPrices
+                  {canCreateProduct
                     ? 'Tạo sản phẩm mới để nhập hàng: điền tên, ảnh, mã vạch và nhà cung cấp.'
                     : 'Bạn có thể nhập các sản phẩm đã có trong danh mục.'}
                 </Text>
-                {canViewPrices && (
+                {canCreateProduct && (
                   <TouchableOpacity
                     style={styles.createBtn}
                     activeOpacity={0.85}
@@ -158,7 +159,8 @@ export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
 
                 <View style={styles.listCard}>
                   {list.map((item) => {
-                    const importPrice = canViewPrices ? getLastImportPrice(item) : undefined;
+                    // Giá nhập của lần trước: hiện cho mọi tài khoản, mỗi lần nhập có thể khác.
+                    const importPrice = getLastImportPrice(item);
                     return (
                       <TouchableOpacity
                         key={item.id}
@@ -174,9 +176,7 @@ export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
                           <Text style={styles.rowMeta} numberOfLines={1}>
                             Tồn kho: {item.currentStock} ·{' '}
                             {importPrice === undefined
-                              ? canViewPrices
-                                ? 'Chưa có giá nhập'
-                                : 'Giá nhập ẩn'
+                              ? 'Chưa có giá nhập'
                               : `Giá nhập gần nhất ${formatCurrency(importPrice)}`}
                           </Text>
                         </View>
@@ -208,7 +208,7 @@ export const ItemPickerModal: React.FC<ItemPickerModalProps> = ({
 };
 
 const ItemThumb: React.FC<{ sku: string }> = ({ sku }) => {
-  const source = productImage(sku);
+  const source = useProductImage(sku);
   if (!source) {
     return (
       <View style={[styles.thumb, styles.thumbEmpty]}>

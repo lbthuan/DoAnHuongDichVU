@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../constants/Colors';
-import { productImage } from '../../constants/productImages';
+import { useProductImage } from '../../hooks/useProductImage';
 import { formatCurrency } from '../../utils/format';
 
 export interface ReceiptStockRow {
@@ -56,7 +56,7 @@ export const PurchaseSuccessView: React.FC<PurchaseSuccessViewProps> = ({
         </View>
 
         <Text style={styles.title}>Đã nhập kho thành công</Text>
-        <Text style={styles.subtitle}>
+        <Text style={styles.subtitle} numberOfLines={2}>
           Phiếu {receipt.code} đã được lưu. Tồn kho của {receipt.branchName} đã được cập nhật.
         </Text>
 
@@ -133,7 +133,7 @@ const SummaryRow: React.FC<{ label: string; value: string }> = ({ label, value }
 );
 
 const StockThumb: React.FC<{ sku: string }> = ({ sku }) => {
-  const source = productImage(sku);
+  const source = useProductImage(sku);
   if (!source) {
     return (
       <View style={[styles.thumb, styles.thumbEmpty]}>

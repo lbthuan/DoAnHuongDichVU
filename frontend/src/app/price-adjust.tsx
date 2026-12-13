@@ -20,7 +20,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Colors } from '../constants/Colors';
-import { productImage } from '../constants/productImages';
+import { useProductImage } from '../hooks/useProductImage';
 import { useApp } from '../context/AppContext';
 import { InventoryItem } from '../types';
 import { formatCurrency } from '../utils/format';
@@ -38,6 +38,11 @@ const signedCurrency = (value: number): string =>
 
 const signedPercent = (value: number): string =>
   `${value > 0 ? '+' : value < 0 ? '-' : ''}${Math.abs(value).toFixed(1).replace('.', ',')}%`;
+
+const ProductPhoto: React.FC<{ sku: string; style: React.ComponentProps<typeof Image>['style'] }> = ({
+  sku,
+  style,
+}) => <Image source={useProductImage(sku)} style={style} resizeMode="cover" />;
 
 /** Số sản phẩm hiển thị trên mỗi trang */
 const PAGE_SIZE = 8;
@@ -262,7 +267,7 @@ export default function PriceAdjustScreen() {
               activeOpacity={0.85}
               onPress={() => openEditor(item)}
             >
-              <Image source={productImage(item.sku)} style={styles.itemThumb} />
+              <ProductPhoto sku={item.sku} style={styles.itemThumb} />
               <View style={styles.itemInfo}>
                 <Text style={styles.itemName} numberOfLines={2}>
                   {item.name}
@@ -324,7 +329,7 @@ export default function PriceAdjustScreen() {
                   keyboardShouldPersistTaps="handled"
                 >
                   <View style={styles.productCard}>
-                    <Image source={productImage(editing.sku)} style={styles.productThumb} />
+                    <ProductPhoto sku={editing.sku} style={styles.productThumb} />
                     <View style={styles.flex}>
                       <Text style={styles.productMeta}>
                         {categoryOf(editing).toUpperCase()} / {editing.sku}

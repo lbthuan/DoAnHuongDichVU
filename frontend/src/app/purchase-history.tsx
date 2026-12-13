@@ -56,7 +56,7 @@ export default function PurchaseHistoryScreen() {
       sum + note.items.reduce((itemSum, item) => itemSum + item.quantity * (item.importPrice ?? 0), 0),
     0
   );
-  const showMoney = can('pricing') && totalAmount > 0;
+  const showMoney = totalAmount > 0;
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -142,7 +142,7 @@ export default function PurchaseHistoryScreen() {
                       <Ionicons name="download-outline" size={16} color={Colors.primary} />
                     </View>
                     <View>
-                      <Text style={styles.code}>{note.code}</Text>
+                      <Text style={styles.code} numberOfLines={1} ellipsizeMode="tail">{note.code}</Text>
                       <Text style={styles.metaMuted}>{formatDateTime(note.createdAt)}</Text>
                     </View>
                   </View>
@@ -157,13 +157,14 @@ export default function PurchaseHistoryScreen() {
                 </Text>
                 <Text style={styles.metaMuted}>
                   {note.items.length} mặt hàng · {units} đơn vị
-                  {can('pricing') && amount > 0 ? ` · ${formatCurrency(amount)}` : ''}
+                  {amount > 0 ? ` · ${formatCurrency(amount)}` : ''}
                 </Text>
 
                 <View style={styles.itemList}>
                   {note.items.slice(0, 3).map((item) => (
                     <Text key={item.itemId} style={styles.itemText} numberOfLines={1}>
                       • {item.itemName} ×{item.quantity} {item.unit}
+                      {item.importPrice != null ? ` · ${formatCurrency(item.importPrice)}` : ''}
                     </Text>
                   ))}
                   {note.items.length > 3 && (

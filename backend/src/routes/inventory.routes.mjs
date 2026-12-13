@@ -3,6 +3,7 @@ import * as inventoryService from '../services/inventory.service.mjs';
 import * as expiredDisposalsService from '../services/expiredDisposals.service.mjs';
 
 const MAX_DISPOSAL_BODY_BYTES = 75 * 1024 * 1024;
+const MAX_PURCHASE_RECEIPT_BODY_BYTES = 15 * 1024 * 1024;
 
 export const registerInventoryRoutes = (router) => {
   router.get(
@@ -57,7 +58,8 @@ export const registerInventoryRoutes = (router) => {
 
   router.post(
     '/api/purchase-receipts',
-    async ({ db, auth, req }) => inventoryService.purchaseReceipt(db, auth, await readJsonBody(req)),
+    async ({ db, auth, req }) =>
+      inventoryService.purchaseReceipt(db, auth, await readJsonBody(req, MAX_PURCHASE_RECEIPT_BODY_BYTES)),
     { permission: 'import' }
   );
 

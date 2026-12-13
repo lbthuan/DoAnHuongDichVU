@@ -14,6 +14,38 @@ export interface CreateProductInput {
   unit: string;
   price: number;
   barcode?: string;
+  capacityWeight?: string;
+  appearanceDescription?: string;
+  imageBase64?: string;
+  imageMimeType?: string;
+}
+
+export interface CatalogProduct {
+  sku: string;
+  name: string;
+  category: string;
+  unit: string;
+  price: number;
+  barcode?: string;
+  capacityWeight?: string;
+  appearanceDescription?: string;
+}
+
+export interface ProductImageData {
+  mimeType: string;
+  base64: string;
+}
+
+export interface UpdateProductDetailsInput {
+  name: string;
+  category: string;
+  unit: string;
+  barcode?: string;
+  capacityWeight?: string;
+  appearanceDescription?: string;
+  minThreshold: number;
+  imageBase64?: string;
+  imageMimeType?: string;
 }
 
 export interface PurchaseReceiptLineInput {
@@ -106,6 +138,52 @@ export interface UpdatePurchaseReceiptInput {
 }
 
 export const inventoryService = {
+  async updateProductDetails(
+    sku: string,
+    input: UpdateProductDetailsInput
+  ): Promise<{ message?: string }> {
+    if (USE_MOCK) return { message: 'Đã cập nhật thông tin sản phẩm.' };
+    const { message } = await requestJson<unknown>(
+      SERVICE_URLS.CATALOG,
+      `/api/products/${encodeURIComponent(sku)}`,
+      { method: 'PATCH', body: input }
+    );
+    return { message };
+  },
+
+  async getProductImage(sku: string): Promise<ProductImageData | null> {
+    if (USE_MOCK) return null;
+    const { data } = await requestJson<ProductImageData | null>(
+      SERVICE_URLS.CATALOG,
+      `/api/products/${encodeURIComponent(sku)}/image`
+    );
+    return data;
+  },
+
+  async getProductByBarcode(barcode: string): Promise<CatalogProduct | null> {
+    if (USE_MOCK) {
+      const item = MOCK_INVENTORY.find((entry) => entry.barcode === barcode);
+      return item
+        ? {
+            sku: item.sku,
+            name: item.name,
+            category: item.category,
+            unit: item.unit,
+            price: item.price ?? 0,
+            barcode: item.barcode,
+            capacityWeight: item.capacityWeight,
+            appearanceDescription: item.appearanceDescription,
+          }
+        : null;
+    }
+
+    const { data } = await requestJson<CatalogProduct | null>(
+      SERVICE_URLS.CATALOG,
+      `/api/products/barcode/${encodeURIComponent(barcode)}`
+    );
+    return data;
+  },
+
   async getInventory(branchId?: string): Promise<InventoryItem[]> {
     if (USE_MOCK) {
       return branchId

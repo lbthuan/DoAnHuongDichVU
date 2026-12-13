@@ -1,6 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
+  Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -8,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import {
   initialWindowMetrics,
   SafeAreaProvider,
@@ -38,8 +43,12 @@ export interface NewProductDraft {
   name: string;
   sku: string;
   barcode: string;
+  imageBase64?: string;
+  imageMimeType?: string;
   category: string;
   unit: string;
+  capacityWeight?: string;
+  appearanceDescription?: string;
   supplier: string;
   importPrice: number;
   sellingPrice: number;
@@ -48,6 +57,7 @@ export interface NewProductDraft {
 
 interface NewProductModalProps {
   initialName: string;
+  initialBarcode?: string;
   nextSku: string;
   onClose: () => void;
   onSubmit: (product: NewProductDraft) => void;
@@ -57,14 +67,20 @@ type OpenSelect = 'category' | 'unit' | 'supplier' | null;
 
 export const NewProductModal: React.FC<NewProductModalProps> = ({
   initialName,
+  initialBarcode = '',
   nextSku,
   onClose,
   onSubmit,
 }) => {
   const [name, setName] = useState(initialName);
-  const [barcode, setBarcode] = useState('');
+  const [barcode, setBarcode] = useState(initialBarcode);
+  const [capacityWeight, setCapacityWeight] = useState('');
+  const [appearanceDescription, setAppearanceDescription] = useState('');
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [unit, setUnit] = useState(UNITS[0]);
+  const [units, setUnits] = useState(UNITS);
+  const [addingUnit, setAddingUnit] = useState(false);
+  const [unitInput, setUnitInput] = useState('');
   const [supplier, setSupplier] = useState(SUPPLIERS[0]);
   const [suppliers, setSuppliers] = useState(SUPPLIERS);
   const [supplierInput, setSupplierInput] = useState('');
@@ -72,7 +88,9 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
   const [priceDigits, setPriceDigits] = useState('');
   const [quantityDigits, setQuantityDigits] = useState('1');
   const [openSelect, setOpenSelect] = useState<OpenSelect>(null);
-  const [photoHint, setPhotoHint] = useState(false);
+  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [photoBase64, setPhotoBase64] = useState<string | null>(null);
+  const [photoMimeType, setPhotoMimeType] = useState('image/jpeg');
 
   const importPrice = Number(priceDigits) || 0;
   const quantity = Number(quantityDigits) || 0;
@@ -102,14 +120,92 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
     setAddingSupplier(false);
   };
 
+  const saveUnit = () => {
+    const value = unitInput.trim();
+    if (!value) {
+      Alert.alert('Chưa có đơn vị', 'Nhập tên đơn vị trước khi lưu.');
+      return;
+    }
+    if (value.length > 20) {
+      Alert.alert('Đơn vị quá dài', 'Tên đơn vị tối đa 20 ký tự.');
+      return;
+    }
+    if (units.some((entry) => entry.toLocaleLowerCase() === value.toLocaleLowerCase())) {
+      Alert.alert('Đơn vị đã tồn tại', 'Hãy chọn đơn vị có sẵn trong danh sách.');
+      return;
+    }
+    setUnits((current) => [...current, value]);
+    setUnit(value);
+    setUnitInput('');
+    setAddingUnit(false);
+  };
+
+  const takePhoto = async () => {
+    try {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Cần quyền camera', 'Cho phép ứng dụng dùng camera để chụp ảnh sản phẩm.');
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.5,
+        base64: true,
+      });
+      if (!result.canceled) {
+        const asset = result.assets[0];
+        setPhotoUri(asset?.uri ?? null);
+        setPhotoBase64(asset?.base64 ?? null);
+        setPhotoMimeType('image/jpeg');
+      }
+    } catch {
+      Alert.alert('Không mở được camera', 'Vui lòng kiểm tra quyền camera và thử lại.');
+    }
+  };
+
+  const choosePhoto = async () => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Cần quyền thư viện ảnh', 'Cho phép ứng dụng truy cập ảnh để chọn ảnh sản phẩm.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.5,
+        base64: true,
+      });
+      if (!result.canceled) {
+        const asset = result.assets[0];
+        setPhotoUri(asset?.uri ?? null);
+        setPhotoBase64(asset?.base64 ?? null);
+        setPhotoMimeType('image/jpeg');
+      }
+    } catch {
+      Alert.alert('Không mở được thư viện ảnh', 'Vui lòng thử lại.');
+    }
+  };
+
   const handleSubmit = () => {
     if (!canSubmit) return;
+    if (photoUri && !photoBase64) {
+      Alert.alert('Không đọc được ảnh', 'Vui lòng chụp hoặc chọn lại ảnh sản phẩm.');
+      return;
+    }
     onSubmit({
       name: name.trim(),
       sku: nextSku,
-      barcode: barcode.trim(),
+      barcode,
+      imageBase64: photoBase64 ?? undefined,
+      imageMimeType: photoBase64 ? photoMimeType : undefined,
       category,
       unit,
+      capacityWeight: capacityWeight.trim() || undefined,
+      appearanceDescription: appearanceDescription.trim() || undefined,
       supplier,
       importPrice,
       sellingPrice,
@@ -121,6 +217,10 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
     <Modal visible animationType="slide" onRequestClose={onClose}>
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+          <KeyboardAvoidingView
+            style={styles.keyboardAvoiding}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          >
           <View style={styles.header}>
             <TouchableOpacity style={styles.backBtn} activeOpacity={0.7} onPress={onClose}>
               <Ionicons name="chevron-back" size={20} color={Colors.textPrimary} />
@@ -139,20 +239,25 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
             contentContainerStyle={styles.content}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           >
             {/* Ảnh sản phẩm */}
             <Text style={styles.sectionTitle}>Ảnh sản phẩm</Text>
             <View style={styles.photoBox}>
-              <View style={styles.photoIcon}>
-                <Ionicons name="camera-outline" size={24} color={Colors.primary} />
-              </View>
-              <Text style={styles.photoTitle}>Thêm ảnh sản phẩm</Text>
+              {photoUri ? (
+                <Image source={{ uri: photoUri }} style={styles.photoPreview} resizeMode="cover" />
+              ) : (
+                <View style={styles.photoIcon}>
+                  <Ionicons name="camera-outline" size={24} color={Colors.primary} />
+                </View>
+              )}
+              <Text style={styles.photoTitle}>{photoUri ? 'Ảnh sản phẩm đã chọn' : 'Thêm ảnh sản phẩm'}</Text>
               <Text style={styles.photoDesc}>Chụp ảnh hoặc chọn ảnh từ thư viện</Text>
               <View style={styles.photoActions}>
                 <TouchableOpacity
                   style={styles.photoPrimary}
                   activeOpacity={0.85}
-                  onPress={() => setPhotoHint(true)}
+                  onPress={() => void takePhoto()}
                 >
                   <Ionicons name="camera" size={15} color="#FFFFFF" />
                   <Text style={styles.photoPrimaryText}>Chụp ảnh</Text>
@@ -160,17 +265,12 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
                 <TouchableOpacity
                   style={styles.photoSecondary}
                   activeOpacity={0.85}
-                  onPress={() => setPhotoHint(true)}
+                  onPress={() => void choosePhoto()}
                 >
                   <Ionicons name="image-outline" size={15} color={Colors.textPrimary} />
                   <Text style={styles.photoSecondaryText}>Thư viện</Text>
                 </TouchableOpacity>
               </View>
-              {photoHint && (
-                <Text style={styles.photoHint}>
-                  Chọn ảnh sẽ khả dụng khi nối thư viện ảnh của thiết bị.
-                </Text>
-              )}
             </View>
 
             {/* Thông tin sản phẩm */}
@@ -191,11 +291,10 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
                   <View style={styles.field}>
                     <TextInput
                       style={styles.flexInput}
-                      value={barcode ? Number(barcode).toLocaleString('vi-VN') : ''}
-                      onChangeText={(text) => setBarcode(onlyDigits(text))}
+                      value={barcode}
+                      onChangeText={setBarcode}
                       placeholder="893 600 123 4567"
                       placeholderTextColor={Colors.textMuted}
-                      keyboardType="number-pad"
                     />
                     <Ionicons name="scan-outline" size={18} color={Colors.textSecondary} />
                   </View>
@@ -207,6 +306,28 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
                   </View>
                 </View>
               </View>
+
+              <Text style={[styles.label, styles.labelSpaced]}>Dung tích / khối lượng</Text>
+              <TextInput
+                style={[styles.field, styles.fieldInput]}
+                value={capacityWeight}
+                onChangeText={setCapacityWeight}
+                placeholder="Ví dụ: 500 ml, 1 kg"
+                placeholderTextColor={Colors.textMuted}
+                maxLength={80}
+              />
+
+              <Text style={[styles.label, styles.labelSpaced]}>Mô tả ngoại hình cơ bản</Text>
+              <TextInput
+                style={[styles.field, styles.fieldInput, styles.multilineField]}
+                value={appearanceDescription}
+                onChangeText={setAppearanceDescription}
+                placeholder="Ví dụ: chai nhựa trong, nắp màu xanh"
+                placeholderTextColor={Colors.textMuted}
+                multiline
+                maxLength={300}
+                textAlignVertical="top"
+              />
 
               <View style={styles.fieldRow}>
                 <View style={styles.fieldCol}>
@@ -257,13 +378,46 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
               )}
               {openSelect === 'unit' && (
                 <OptionList
-                  options={UNITS}
+                  options={units}
                   selected={unit}
                   onSelect={(value) => {
                     setUnit(value);
                     setOpenSelect(null);
                   }}
                 />
+              )}
+              {addingUnit ? (
+                <View style={styles.supplierInputRow}>
+                  <TextInput
+                    style={[styles.field, styles.flexInput, styles.fieldInput]}
+                    value={unitInput}
+                    onChangeText={setUnitInput}
+                    placeholder="Ví dụ: thùng, kg, cuộn"
+                    placeholderTextColor={Colors.textMuted}
+                    maxLength={20}
+                    returnKeyType="done"
+                    onSubmitEditing={saveUnit}
+                  />
+                  <TouchableOpacity
+                    style={styles.supplierSaveBtn}
+                    activeOpacity={0.85}
+                    onPress={saveUnit}
+                  >
+                    <Text style={styles.supplierSaveText}>Lưu</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  activeOpacity={0.7}
+                  onPress={() => {
+                    setOpenSelect(null);
+                    setAddingUnit(true);
+                  }}
+                  style={styles.addSupplierLink}
+                >
+                  <Ionicons name="add" size={14} color={Colors.primary} />
+                  <Text style={styles.addSupplierText}>Thêm đơn vị mới</Text>
+                </TouchableOpacity>
               )}
             </View>
 
@@ -395,6 +549,7 @@ export const NewProductModal: React.FC<NewProductModalProps> = ({
               <Text style={styles.submitText}>Thêm vào phiếu nhập</Text>
             </TouchableOpacity>
           </View>
+          </KeyboardAvoidingView>
         </SafeAreaView>
       </SafeAreaProvider>
     </Modal>
@@ -427,6 +582,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: Colors.background,
+  },
+  keyboardAvoiding: {
+    flex: 1,
   },
   flex: {
     flex: 1,
@@ -513,6 +671,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  photoPreview: {
+    width: 144,
+    height: 96,
+    borderRadius: 12,
+    backgroundColor: Colors.surface,
+  },
   photoTitle: {
     fontSize: 14,
     fontWeight: '700',
@@ -559,12 +723,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.textPrimary,
   },
-  photoHint: {
-    fontSize: 10,
-    color: Colors.textMuted,
-    marginTop: 8,
-    textAlign: 'center',
-  },
   label: {
     fontSize: 11,
     fontWeight: '600',
@@ -589,6 +747,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: Colors.textPrimary,
+  },
+  multilineField: {
+    minHeight: 76,
+    paddingTop: 10,
+    paddingBottom: 10,
+    textAlignVertical: 'top',
   },
   fieldReadonly: {
     justifyContent: 'flex-start',

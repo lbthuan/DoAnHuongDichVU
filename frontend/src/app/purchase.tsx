@@ -1,5 +1,6 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Image,
   ScrollView,
   StyleSheet,
@@ -12,11 +13,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { Colors } from '../constants/Colors';
-import { productImage } from '../constants/productImages';
+import { useProductImage } from '../hooks/useProductImage';
 import { useApp } from '../context/AppContext';
 import { formatCurrency } from '../utils/format';
 import { purchaseDraftService } from '../services/api/purchaseDraftService';
 import { getLastImportPrice } from '../components/purchase/ItemPickerModal';
+import { BarcodeScannerModal } from '../components/purchase/BarcodeScannerModal';
+import { useCameraPermissions } from 'expo-camera';
+import { inventoryService } from '../services/api/inventoryService';
 
 /**
  * Bước 1 của luồng nhập hàng: chọn mặt hàng cần nhập.
@@ -24,8 +28,13 @@ import { getLastImportPrice } from '../components/purchase/ItemPickerModal';
  */
 export default function PurchaseEntryScreen() {
   const { currentBranch, inventory, can } = useApp();
-  const canViewPrices = can('pricing');
+  /** Tạo sản phẩm mới chỉ cần quyền nhập hàng, không cần quyền xem giá. */
+  const canCreateProduct = can('import');
   const [query, setQuery] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const openingScannerRef = useRef(false);
+  const handlingScanRef = useRef(false);
 
   const branchItems = useMemo(
     () => inventory.filter((item) => item.branchId === currentBranch.id),
@@ -65,12 +74,58 @@ export default function PurchaseEntryScreen() {
   const notFound = keyword.length > 0 && matches.length === 0;
   const list = notFound ? branchItems : matches;
 
-  const openReceipt = (params?: { sku?: string; newName?: string }) => {
+  const openReceipt = (params?: { sku?: string; newName?: string; barcode?: string }) => {
     if (params) {
       router.push({ pathname: '/purchase-receipt', params });
       return;
     }
     router.push('/purchase-receipt');
+  };
+
+  const openScanner = async () => {
+    if (openingScannerRef.current || scannerOpen) return;
+    openingScannerRef.current = true;
+    try {
+      const permission = cameraPermission?.granted
+        ? cameraPermission
+        : await requestCameraPermission();
+      if (!permission.granted) {
+        Alert.alert(
+          'Cần quyền camera',
+          'Cho phép ứng dụng sử dụng camera để quét mã vạch sản phẩm.'
+        );
+        return;
+      }
+      handlingScanRef.current = false;
+      setScannerOpen(true);
+    } catch {
+      Alert.alert('Không mở được camera', 'Vui lòng kiểm tra quyền camera và thử lại.');
+    } finally {
+      openingScannerRef.current = false;
+    }
+  };
+
+  const handleBarcodeScanned = async (barcode: string) => {
+    if (handlingScanRef.current) return;
+    handlingScanRef.current = true;
+    setScannerOpen(false);
+    try {
+      const product = await inventoryService.getProductByBarcode(barcode);
+      if (product) {
+        openReceipt({ sku: product.sku });
+      } else {
+        openReceipt({ barcode });
+      }
+    } catch {
+      Alert.alert(
+        'Không thể tra cứu mã vạch',
+        'Không kết nối được Backend. Mã vừa quét vẫn được giữ lại để nhập sản phẩm nếu bạn chọn tiếp tục.',
+        [
+          { text: 'Đóng', style: 'cancel' },
+          { text: 'Nhập mã này', onPress: () => openReceipt({ barcode }) },
+        ]
+      );
+    }
   };
 
   const leave = () => {
@@ -122,7 +177,7 @@ export default function PurchaseEntryScreen() {
               </TouchableOpacity>
             )}
           </View>
-          <TouchableOpacity style={styles.scanBtn} activeOpacity={0.85} onPress={() => {}}>
+          <TouchableOpacity style={styles.scanBtn} activeOpacity={0.85} onPress={() => void openScanner()}>
             <Ionicons name="scan-outline" size={20} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
@@ -168,11 +223,11 @@ export default function PurchaseEntryScreen() {
             </View>
             <Text style={styles.emptyTitle}>Chưa có “{query.trim()}” trong kho</Text>
             <Text style={styles.emptyDesc}>
-              {canViewPrices
+              {canCreateProduct
                 ? 'Tạo sản phẩm mới để nhập hàng: điền tên, ảnh, mã vạch và nhà cung cấp.'
                 : 'Bạn có thể nhập các sản phẩm đã có trong danh mục.'}
             </Text>
-            {canViewPrices && (
+            {canCreateProduct && (
               <TouchableOpacity
                 style={styles.createBtn}
                 activeOpacity={0.85}
@@ -196,7 +251,8 @@ export default function PurchaseEntryScreen() {
 
             <View style={styles.listCard}>
               {list.map((item) => {
-                const importPrice = canViewPrices ? getLastImportPrice(item) : undefined;
+                // Giá nhập của lần trước: hiện cho mọi tài khoản, mỗi lần nhập có thể khác.
+                const importPrice = getLastImportPrice(item);
                 return (
                   <TouchableOpacity
                     key={item.id}
@@ -212,9 +268,7 @@ export default function PurchaseEntryScreen() {
                       <Text style={styles.rowMeta} numberOfLines={1}>
                         Tồn kho: {item.currentStock} ·{' '}
                         {importPrice === undefined
-                          ? canViewPrices
-                            ? 'Chưa có giá nhập'
-                            : 'Giá nhập ẩn'
+                          ? 'Chưa có giá nhập'
                           : `Giá nhập gần nhất ${formatCurrency(importPrice)}`}
                       </Text>
                     </View>
@@ -239,12 +293,21 @@ export default function PurchaseEntryScreen() {
           </View>
         </View>
       </ScrollView>
+      <BarcodeScannerModal
+        visible={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onScanned={(barcode) => void handleBarcodeScanned(barcode)}
+        onCameraError={(message) => {
+          setScannerOpen(false);
+          Alert.alert('Không thể khởi động camera', message || 'Vui lòng thử lại.');
+        }}
+      />
     </SafeAreaView>
   );
 }
 
 const ItemThumb: React.FC<{ sku: string }> = ({ sku }) => {
-  const source = productImage(sku);
+  const source = useProductImage(sku);
   if (!source) {
     return (
       <View style={[styles.thumb, styles.thumbEmpty]}>
