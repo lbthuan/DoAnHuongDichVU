@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -118,7 +119,7 @@ export default function PriceAdjustScreen() {
     setPriceDigits('');
   };
 
-  const handleSave = async () => {
+  const savePrice = async () => {
     if (!editing || !canSave) return;
     setSubmitting(true);
     try {
@@ -130,6 +131,19 @@ export default function PriceAdjustScreen() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  /** Bắt buộc xác nhận vì giá mới áp dụng cho toàn bộ chi nhánh. */
+  const handleSave = () => {
+    if (!editing || !canSave) return;
+    Alert.alert(
+      'Đồng bộ giá bán?',
+      `${editing.name} (${editing.sku})\n${formatCurrency(oldPrice)} → ${formatCurrency(newPrice)}\nÁp dụng cho toàn bộ chi nhánh.`,
+      [
+        { text: 'Kiểm tra lại', style: 'cancel' },
+        { text: 'Đồng bộ', onPress: () => void savePrice() },
+      ]
+    );
   };
 
   if (!canAdjustPrice) {

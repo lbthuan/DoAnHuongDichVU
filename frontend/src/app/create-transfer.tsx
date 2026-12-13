@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -152,7 +153,7 @@ export default function CreateTransferScreen() {
     setReceiverId('');
   };
 
-  const handleSubmit = async () => {
+  const submitTransfer = async () => {
     if (!canSubmit) return;
     setSubmitting(true);
     try {
@@ -183,6 +184,19 @@ export default function CreateTransferScreen() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  /** Bắt buộc xác nhận trước khi tạo phiếu chuyển kho. */
+  const handleSubmit = () => {
+    if (!canSubmit) return;
+    Alert.alert(
+      'Tạo phiếu chuyển kho?',
+      `${filledLines.length} mặt hàng · ${totalQuantity} đơn vị\n${currentBranch.name} → ${destBranch?.name ?? 'chi nhánh nhận'}`,
+      [
+        { text: 'Kiểm tra lại', style: 'cancel' },
+        { text: 'Tạo phiếu', onPress: () => void submitTransfer() },
+      ]
+    );
   };
 
   const pickerTitle: Record<PickerKind, string> = {

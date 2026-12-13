@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -64,7 +64,7 @@ export default function StaffPermissionsScreen() {
     if (key === 'staff') setRole(nextValue ? 'MANAGER' : 'STAFF');
   };
 
-  const save = async () => {
+  const savePermissions = async () => {
     if (submitting || !canManagePermissions) return;
     setSubmitting(true);
     try {
@@ -75,6 +75,19 @@ export default function StaffPermissionsScreen() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  /** Bắt buộc xác nhận: quyền mới có hiệu lực ngay với nhân viên. */
+  const save = () => {
+    if (submitting || !canManagePermissions) return;
+    Alert.alert(
+      'Lưu phân quyền?',
+      `${staff.name} · vai trò ${STAFF_ROLE_LABEL[role]}\n${selectedCount} quyền bật. Quyền mới có hiệu lực ngay.`,
+      [
+        { text: 'Kiểm tra lại', style: 'cancel' },
+        { text: 'Lưu', onPress: () => void savePermissions() },
+      ]
+    );
   };
 
   return (

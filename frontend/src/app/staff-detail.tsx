@@ -174,12 +174,24 @@ export default function StaffDetailScreen() {
     }
   };
 
-  const confirmUnlock = async () => {
+  const unlockNow = async () => {
     try {
       await unlockStaff(staff.id);
     } catch {
       // Lỗi đã được ToastContext hiển thị
     }
+  };
+
+  /** Bắt buộc xác nhận trước khi mở khoá tài khoản. */
+  const confirmUnlock = () => {
+    Alert.alert(
+      `Mở khoá ${staff.name}?`,
+      'Nhân viên sẽ đăng nhập và thao tác lại được ngay.',
+      [
+        { text: 'Để sau', style: 'cancel' },
+        { text: 'Mở khoá', onPress: () => void unlockNow() },
+      ]
+    );
   };
 
   const openDelete = () => {

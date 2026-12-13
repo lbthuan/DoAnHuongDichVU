@@ -343,7 +343,7 @@ export default function PurchaseScreen() {
     setPendingName('');
   };
 
-  const handleSave = async () => {
+  const saveReceipt = async () => {
     if (!canSave) return;
     setSubmitting(true);
 
@@ -432,6 +432,22 @@ export default function PurchaseScreen() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  /** Bắt buộc xác nhận trước khi ghi phiếu nhập và cập nhật tồn kho. */
+  const handleSave = () => {
+    if (!canSave) return;
+    const actionLabel = editNote ? 'Cập nhật phiếu nhập?' : 'Lưu phiếu nhập kho?';
+    Alert.alert(
+      actionLabel,
+      `${lines.length} mặt hàng · ${totalQuantity} đơn vị\n${canViewPrices ? `Tổng tiền ${formatCurrency(totalAmount)}\n` : ''}Tồn kho ${
+        editNote ? 'sẽ điều chỉnh theo chênh lệch' : 'sẽ tăng ngay theo phiếu'
+      }.`,
+      [
+        { text: 'Kiểm tra lại', style: 'cancel' },
+        { text: editNote ? 'Cập nhật' : 'Lưu phiếu', onPress: () => void saveReceipt() },
+      ]
+    );
   };
 
   /** Rời khỏi phiếu nhập: đóng modal nếu được, không thì quay về trang chủ */

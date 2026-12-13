@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -66,7 +67,7 @@ export default function AddStaffScreen() {
     setPermissions((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleSubmit = async () => {
+  const submitStaff = async () => {
     if (!canSubmit) return;
     setSubmitting(true);
     try {
@@ -93,6 +94,20 @@ export default function AddStaffScreen() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  /** Bắt buộc xác nhận: tạo tài khoản đăng nhập ngay cho nhân viên. */
+  const handleSubmit = () => {
+    if (!canSubmit) return;
+    const branchName = allBranches.find((branch) => branch.id === branchId)?.name ?? 'chi nhánh đang chọn';
+    Alert.alert(
+      'Tạo tài khoản nhân viên?',
+      `${name.trim()} · ${email.trim()}\nVai trò ${STAFF_ROLE_LABEL[role]} · ${branchName}\nTài khoản đăng nhập được tạo ngay.`,
+      [
+        { text: 'Kiểm tra lại', style: 'cancel' },
+        { text: 'Tạo', onPress: () => void submitStaff() },
+      ]
+    );
   };
 
   return (

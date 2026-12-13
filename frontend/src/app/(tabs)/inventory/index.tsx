@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
+  Alert,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -157,12 +158,31 @@ export default function InventoryScreen() {
   };
 
   /** Nhận hàng / huỷ phiếu; lỗi đã được ToastContext hiển thị */
-  const handleTransferAction = async (noteId: string, status: 'RECEIVED' | 'CANCELLED') => {
+  const runTransferAction = async (noteId: string, status: 'RECEIVED' | 'CANCELLED') => {
     try {
       await updateTransferStatus(noteId, status);
     } catch {
       // Bỏ qua, thông báo lỗi do context xử lý
     }
+  };
+
+  /** Bắt buộc xác nhận: nhận hàng làm tăng tồn kho, huỷ phiếu không thể hoàn tác. */
+  const handleTransferAction = (noteId: string, status: 'RECEIVED' | 'CANCELLED') => {
+    const isReceive = status === 'RECEIVED';
+    Alert.alert(
+      isReceive ? 'Xác nhận nhận hàng?' : 'Huỷ phiếu kho?',
+      isReceive
+        ? 'Tồn kho chi nhánh nhận sẽ tăng theo phiếu này và không thể hoàn tác.'
+        : 'Phiếu sẽ bị huỷ và không thể nhận hàng sau đó.',
+      [
+        { text: 'Để sau', style: 'cancel' },
+        {
+          text: isReceive ? 'Nhận hàng' : 'Huỷ phiếu',
+          style: isReceive ? 'default' : 'destructive',
+          onPress: () => void runTransferAction(noteId, status),
+        },
+      ]
+    );
   };
 
   return (
