@@ -1,6 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
-  Alert,
   Image,
   ScrollView,
   StyleSheet,
@@ -15,11 +14,8 @@ import { router, useFocusEffect } from 'expo-router';
 import { Colors } from '../constants/Colors';
 import { productImage } from '../constants/productImages';
 import { useApp } from '../context/AppContext';
-import { formatCurrency, formatDateTime } from '../utils/format';
-import {
-  purchaseDraftService,
-  type PurchaseDraft,
-} from '../services/api/purchaseDraftService';
+import { formatCurrency } from '../utils/format';
+import { purchaseDraftService } from '../services/api/purchaseDraftService';
 import { getLastImportPrice } from '../components/purchase/ItemPickerModal';
 
 /**
@@ -38,12 +34,12 @@ export default function PurchaseEntryScreen() {
 
   const keyword = query.trim().toLowerCase();
 
-  /** Nháp phiếu nhập đã lưu trên server (vẫn còn sau khi đăng xuất) */
-  const [drafts, setDrafts] = useState<PurchaseDraft[]>([]);
+  /** Số nháp phiếu nhập đã lưu trên server — hiện cạnh nút "Nháp phiếu nhập". */
+  const [draftCount, setDraftCount] = useState(0);
 
   const loadDrafts = useCallback(async () => {
     try {
-      setDrafts(await purchaseDraftService.list());
+      setDraftCount((await purchaseDraftService.list()).length);
     } catch {
       // Không tải được nháp: vẫn dùng được phần nhập hàng bên dưới.
     }
@@ -54,32 +50,6 @@ export default function PurchaseEntryScreen() {
       void loadDrafts();
     }, [loadDrafts])
   );
-
-  const openDraft = (draftId: string) => {
-    router.push({ pathname: '/purchase-receipt', params: { draftId } });
-  };
-
-  const removeDraft = async (draftId: string) => {
-    try {
-      await purchaseDraftService.remove(draftId);
-      setDrafts((current) => current.filter((draft) => draft.id !== draftId));
-    } catch {
-      Alert.alert('Chưa xoá được nháp', 'Vui lòng kiểm tra kết nối và thử lại.');
-    }
-  };
-
-  const confirmRemoveDraft = (draft: PurchaseDraft) => {
-    Alert.alert(`Huỷ nháp ${draft.code}?`, 'Nháp này sẽ bị xoá khỏi danh sách đã lưu.', [
-      { text: 'Giữ lại', style: 'cancel' },
-      {
-        text: 'Huỷ nháp',
-        style: 'destructive',
-        onPress: () => {
-          void removeDraft(draft.id);
-        },
-      },
-    ]);
-  };
 
   const matches = useMemo(
     () =>
@@ -157,57 +127,39 @@ export default function PurchaseEntryScreen() {
           </TouchableOpacity>
         </View>
 
-        {drafts.length > 0 && (
-          <>
-            <View style={styles.listHeader}>
-              <Text style={styles.listTitle}>Phiếu nhập đang lưu</Text>
-              <Text style={styles.listMeta}>{drafts.length} nháp</Text>
+        <View style={styles.navRow}>
+          <TouchableOpacity
+            style={styles.navCard}
+            activeOpacity={0.85}
+            onPress={() => router.push('/purchase-history')}
+          >
+            <View style={styles.navIcon}>
+              <Ionicons name="time-outline" size={18} color={Colors.primary} />
             </View>
+            <View style={styles.navTextCol}>
+              <Text style={styles.navTitle}>Lịch sử nhập</Text>
+              <Text style={styles.navDesc}>Phiếu đã nhập kho</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+          </TouchableOpacity>
 
-            <View style={styles.listCard}>
-              {drafts.map((draft) => {
-                const totalUnits = draft.lines.reduce(
-                  (sum, line) => sum + line.quantity,
-                  0
-                );
-                return (
-                  <View key={draft.id} style={styles.draftRow}>
-                    <TouchableOpacity
-                      style={styles.draftOpen}
-                      activeOpacity={0.75}
-                      onPress={() => openDraft(draft.id)}
-                    >
-                      <View style={styles.draftIcon}>
-                        <Ionicons
-                          name="document-text-outline"
-                          size={18}
-                          color={Colors.primary}
-                        />
-                      </View>
-                      <View style={styles.rowInfo}>
-                        <Text style={styles.rowName} numberOfLines={1}>
-                          {draft.code}
-                        </Text>
-                        <Text style={styles.rowMeta} numberOfLines={1}>
-                          {draft.lines.length} mặt hàng · {totalUnits} đơn vị · cập nhật{' '}
-                          {formatDateTime(draft.updatedAt)}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.draftTrash}
-                      hitSlop={8}
-                      activeOpacity={0.75}
-                      onPress={() => confirmRemoveDraft(draft)}
-                    >
-                      <Ionicons name="trash-outline" size={16} color="#DC2626" />
-                    </TouchableOpacity>
-                  </View>
-                );
-              })}
+          <TouchableOpacity
+            style={styles.navCard}
+            activeOpacity={0.85}
+            onPress={() => router.push('/purchase-drafts')}
+          >
+            <View style={[styles.navIcon, styles.navIconWarn]}>
+              <Ionicons name="document-text-outline" size={18} color={Colors.warningOrange} />
             </View>
-          </>
-        )}
+            <View style={styles.navTextCol}>
+              <Text style={styles.navTitle}>Nháp phiếu nhập</Text>
+              <Text style={styles.navDesc}>
+                {draftCount > 0 ? `${draftCount} nháp · chưa nhập kho` : 'Chưa có nháp'}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+          </TouchableOpacity>
+        </View>
 
         {notFound && (
           <View style={styles.emptyCard}>
@@ -466,33 +418,45 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingVertical: 10,
   },
-  draftRow: {
+  navRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 8,
+    gap: 10,
+    marginBottom: 16,
   },
-  draftOpen: {
+  navCard: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
-  draftIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+  navIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     backgroundColor: Colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  draftTrash: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FEF2F2',
+  navIconWarn: {
+    backgroundColor: Colors.warningBg,
+  },
+  navTextCol: {
+    flex: 1,
+  },
+  navTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  navDesc: {
+    fontSize: 10,
+    color: Colors.textSecondary,
+    marginTop: 2,
   },
   thumb: {
     width: 44,

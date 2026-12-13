@@ -32,6 +32,8 @@ export default function RootLayout() {
               options={{ headerShown: false, presentation: 'modal' }}
             />
             <Stack.Screen name="purchase-receipt" options={{ headerShown: false }} />
+            <Stack.Screen name="purchase-history" options={{ headerShown: false }} />
+            <Stack.Screen name="purchase-drafts" options={{ headerShown: false }} />
             <Stack.Screen
               name="cancel-expired-product"
               options={{ headerShown: false, presentation: 'modal' }}
