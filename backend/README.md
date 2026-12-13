@@ -9,16 +9,16 @@ Node.js + SQL Server (package `mssql`), database **`StoreApp`**.
 cd backend
 npm install           # cài mssql (chỉ lần đầu)
 npm run db:init       # tạo schema + seed 20 sản phẩm (chỉ lần đầu)
-npm start             # API Gateway (4000 + 5000) + 7 service nội bộ (5001–5007)
+npm start             # API Gateway (cổng 5000) + 7 service nội bộ (5001–5007)
 npm run dev           # như trên, tự khởi động lại khi sửa code (--watch)
 npm run db:reset      # tạo lại toàn bộ schema + seed
 ```
 
-Cấu hình trong `backend/.env` (sao chép từ `.env.example`). App đọc địa chỉ
+Cấu hình trong `backend/.env` (tạo file này, không commit). App đọc địa chỉ
 backend từ `frontend/.env.local`:
 
 ```
-EXPO_PUBLIC_API_URL=http://localhost:4000
+EXPO_PUBLIC_API_URL=http://localhost:5000
 ```
 
 ## CSDL
@@ -114,7 +114,7 @@ nghiệp vụ, mỗi service một cổng riêng và `GET /health` riêng theo �
 
 | Service | Cổng | Phụ trách |
 |---|---|---|
-| API Gateway | **5000** (đặc tả) + **4000** (app Expo đang dùng) | định tuyến, CORS, header `X-User-Id`/`X-Store-Id`/`X-Trace-Id` |
+| API Gateway | **5000** (đặc tả) | định tuyến, CORS, header `X-User-Id`/`X-Store-Id`/`X-Trace-Id` |
 | identity | 5001 | đăng nhập, hồ sơ, chi nhánh, nhân viên + phân quyền, thông báo (+ tự dọn thông báo quá hạn lưu) |
 | catalog | 5002 | sản phẩm (giá bán) |
 | inventory | 5003 | tồn kho, phiếu nhập, nháp phiếu nhập, chuyển kho, huỷ hàng hết hạn |
@@ -155,7 +155,7 @@ backend/
 ```
 
 Luồng một request: `client → gateway (định tuyến, gắn header) → service → app (auth, router) → route → service → repository → SQL Server`.
-Tác vụ nền: quét hàng cận hạn chạy trong `inventory`, quét dọn dẹp thông báo chạy trong `identity`.
+Tác vụ nền: quét hàng cận hạn chạy trong `inventory`, dọn thông báo đã đọc quá hạn lưu chạy trong `identity`.
 
 Quy tắc nghiệp vụ quan trọng nằm ở `services/`:
 

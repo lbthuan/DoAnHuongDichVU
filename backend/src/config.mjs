@@ -21,13 +21,6 @@ const env = (key, fallback = '') => {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback;
 };
 
-/**
- * Một số runner export sẵn `PORT=0` — chỉ nhận cổng nguyên dương, còn lại
- * dùng 4000 để không bind nhầm cổng ngẫu nhiên.
- */
-const rawPort = Number(process.env.PORT);
-const PORT = Number.isInteger(rawPort) && rawPort > 0 ? rawPort : 4000;
-
 const rawTtlHours = Number(env('TOKEN_TTL_HOURS', '12'));
 const rawSqlPort = Number(env('SQL_PORT', '1433'));
 const rawExpiryAlertDays = Number(env('EXPIRY_ALERT_DAYS', '30'));
@@ -46,7 +39,6 @@ const positivePort = (value, fallback) => {
 export const config = {
   env: env('NODE_ENV', 'development'),
   host: env('HOST', '127.0.0.1'),
-  port: PORT,
   corsOrigin: env('CORS_ORIGIN', ''),
   sql: {
     server: env('SQL_SERVER', '127.0.0.1'),
@@ -81,10 +73,7 @@ export const config = {
     STAFF_PERMISSION: positiveDays(rawPermissionRetentionDays, 90),
     EXPIRED_DISPOSAL: positiveDays(rawDisposalRetentionDays, 180),
   },
-  /**
-   * Kiến trúc SOA: API Gateway mở cổng 5000 theo đặc tả, vẫn mở thêm `port`
-   * (mặc định 4000) để app Expo đang chạy không phải đổi cấu hình.
-   */
+  /** Kiến trúc SOA: API Gateway mở cổng 5000 theo đặc tả — app Expo gọi vào cổng này. */
   gatewayPort: positivePort(env('GATEWAY_PORT', ''), 5000),
   /** Cổng riêng của từng microservice — chỉ bind 127.0.0.1 (nội bộ). */
   servicePorts: {

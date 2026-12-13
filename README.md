@@ -4,8 +4,8 @@
 kho, đơn hàng và nhân viên theo từng chi nhánh. Dự án tách hai phần độc lập, giao tiếp qua HTTP/JSON:
 
 ```
-frontend/   App Expo / React Native (Expo Router, TypeScript)  →  gọi API
-backend/    REST API Node.js (node:http) + SQL Server (StoreApp)
+frontend/   App Expo / React Native (Expo Router, TypeScript)  →  gọi API Gateway
+backend/    SOA: API Gateway + 7 service Node.js (node:http) + SQL Server (StoreApp)
 mota/       Tài liệu đề bài và báo cáo hướng dẫn chạy
 ```
 
@@ -24,26 +24,30 @@ mota/       Tài liệu đề bài và báo cáo hướng dẫn chạy
   ca (thu ngân đăng nhập POS và hoạt động trong 30 phút gần nhất).
 - **Cá nhân**: cập nhật hồ sơ, đổi mật khẩu; phiên đăng nhập được lưu lại (SecureStore trên máy,
   localStorage trên web).
-- **Thông báo**: sự kiện trong app; backend quét hàng cận hạn mỗi 24 giờ và tạo phiếu dọn thông báo
-  cũ mỗi tuần (người dùng có thể từ chối).
+- **Thông báo**: sự kiện trong app; backend quét hàng cận hạn mỗi 24 giờ và tự xoá thông báo **đã
+  đọc** quá hạn lưu (30 ngày với chuyển kho / cảnh báo hạn dùng, 90 ngày với đổi quyền, 180 ngày với
+  huỷ hàng hết hạn). Thông báo chưa đọc không bị xoá; người dùng xoá ngay được bằng nút thùng rác.
 - **Phân quyền 3 cấp**: ADMIN (chủ hệ thống) → MANAGER (quản lý chi nhánh) → STAFF (nhân viên).
 
 ## Kiến trúc
 
 ```
-┌──────────────────────────┐        HTTP/JSON         ┌──────────────────────────┐
-│  Expo App (iOS/Android)  │  Authorization: Bearer   │  Backend Node.js :4000   │
-│  src/app, src/services   │ ───────────────────────► │  routes → services →     │
-│  src/context/AppContext  │ ◄─────────────────────── │  repositories (mssql)    │
-└──────────────────────────┘  { success, data, error } └───────────┬──────────────┘
-                                                                    │ TDS
-                                                        ┌───────────▼──────────────┐
-                                                        │ SQL Server 127.0.0.1:1433 │
-                                                        │ database StoreApp         │
-                                                        └──────────────────────────┘
+App Expo (iOS/Android) — src/app, src/services, src/context
+        │ HTTP/JSON + "Authorization: Bearer <token>"
+        ▼
+API Gateway :5000 (cổng đặc tả SOA)
+        │ HTTP nội bộ 127.0.0.1
+        ▼
+identity :5001 · catalog :5002 · inventory :5003 · order :5004
+loyalty :5005 · integration :5006 · report :5007
+        │ TDS
+        ▼
+SQL Server 127.0.0.1:1433 — database StoreApp
 ```
 
-Backend không dùng framework ngoài `node:http`; frontend không truy cập CSDL trực tiếp.
+Gateway là điểm vào duy nhất; mỗi service chỉ bind `127.0.0.1`, có `GET /health` riêng và dùng chung
+CSDL (mỗi service tự xác thực token, không tin `userId`/`storeId` từ body). Backend không dùng
+framework ngoài `node:http`; frontend không truy cập CSDL trực tiếp.
 
 ## Yêu cầu môi trường
 
@@ -69,12 +73,20 @@ Tạo login SQL có quyền trên database `StoreApp` (hoặc dùng `sa` cho mô
 
 ### 3. Cấu hình backend
 
-```bash
-cd backend
-cp .env.example .env      # Windows: copy .env.example .env
+Tạo file `backend/.env` (không commit) với tối thiểu các biến sau, rồi sửa cho đúng máy:
+
+```ini
+GATEWAY_PORT=5000
+HOST=0.0.0.0
+SQL_SERVER=127.0.0.1
+SQL_PORT=1433
+SQL_DATABASE=StoreApp
+SQL_USER=storeapp_app
+SQL_PASSWORD=…
+TOKEN_SECRET=…
 ```
 
-Sửa `backend/.env` cho đúng máy: `SQL_USER`, `SQL_PASSWORD`, `TOKEN_SECRET` (xem bảng cấu hình bên dưới).
+Bảng đầy đủ các biến ở mục **Cấu hình** bên dưới.
 
 ### 4. Cài đặt và khởi động backend
 
@@ -83,11 +95,11 @@ cd backend
 npm install            # chỉ lần đầu
 npm run db:init        # tạo schema + dữ liệu mẫu
 npm run db:accounts    # cấp tài khoản đăng nhập cho mọi nhân viên (mật khẩu 123456)
-npm start              # http://localhost:4000
+npm start              # API Gateway 5000, 7 service nội bộ 5001–5007
 ```
 
-Kiểm tra: mở `http://localhost:4000/api/health`, thấy `{"status":"ok","database":"connected"}` là đã sẵn sàng.
-Khi khởi động, terminal in ra cổng, tên CSDL và danh sách tài khoản hiện có.
+Kiểm tra: mở `http://localhost:5000/health` (hoặc `/api/health`), thấy `"status": "ok"` và cả 7 service
+`"up"` là đã sẵn sàng. Khi khởi động, terminal in ra cổng gateway, cổng từng service và tên CSDL.
 
 ### 5. Cấu hình và khởi động frontend
 
@@ -99,22 +111,24 @@ npm install
 Tạo `frontend/.env.local`:
 
 ```
-EXPO_PUBLIC_API_URL=http://localhost:4000
+EXPO_PUBLIC_API_URL=http://localhost:5000
 ```
+
+Gateway chỉ mở cổng `5000` (đổi bằng `GATEWAY_PORT` trong `backend/.env`).
 
 ```bash
 npm start        # mở Expo Dev Tools, quét QR bằng Expo Go
 ```
 
 Chạy trên **điện thoại thật**: đổi `localhost` thành IP LAN của máy tính (ví dụ
-`http://192.168.1.92:4000`), giữ `HOST=0.0.0.0` trong `backend/.env`, và mở firewall cổng 4000.
-Chạy **giả lập Android**: dùng `http://10.0.2.2:4000`.
+`http://192.168.1.92:5000`), giữ `HOST=0.0.0.0` trong `backend/.env`, và mở firewall cổng `5000`.
+Chạy **giả lập Android**: dùng `http://10.0.2.2:5000`.
 
 ### Các lệnh thường dùng
 
 | Thư mục | Lệnh | Việc làm |
 |---|---|---|
-| `backend` | `npm start` | Chạy API Gateway (4000 + 5000) và 7 service nội bộ (5001–5007) |
+| `backend` | `npm start` | Chạy API Gateway (5000) và 7 service nội bộ (5001–5007) |
 | `backend` | `npm run dev` | Như trên, kèm tự khởi động lại khi sửa code |
 | `backend` | `npm test` | Chạy bộ test `node:test` (21 test) |
 | `backend` | `npm run db:init` / `npm run db:reset` | Tạo mới / tạo lại schema + dữ liệu mẫu |
@@ -128,8 +142,7 @@ Chạy **giả lập Android**: dùng `http://10.0.2.2:4000`.
 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
-| `PORT` / `HOST` | `4000` / `127.0.0.1` | Cổng và địa chỉ lắng nghe của API Gateway (dùng `0.0.0.0` khi test trên điện thoại) |
-| `GATEWAY_PORT` | `5000` | Cổng API Gateway theo đặc tả SOA (mở song song với `PORT`) |
+| `GATEWAY_PORT` / `HOST` | `5000` / `127.0.0.1` | Cổng và địa chỉ lắng nghe của API Gateway (dùng `HOST=0.0.0.0` khi test trên điện thoại) |
 | `IDENTITY_PORT`, `CATALOG_PORT`, `INVENTORY_PORT`, `ORDER_PORT`, `LOYALTY_PORT`, `INTEGRATION_PORT`, `REPORT_PORT` | `5001`–`5007` | Cổng nội bộ của từng service (chỉ bind `127.0.0.1`) |
 | `SQL_SERVER` / `SQL_PORT` | `127.0.0.1` / `1433` | Địa chỉ SQL Server |
 | `SQL_DATABASE` | `StoreApp` | Tên database |
@@ -148,7 +161,7 @@ Chạy **giả lập Android**: dùng `http://10.0.2.2:4000`.
 | Biến | Ý nghĩa |
 |---|---|
 | `EXPO_PUBLIC_API_URL` | Địa chỉ backend cho mọi nhóm API (mặc định) |
-| `EXPO_PUBLIC_AUTH_SERVICE_URL`, `..._REPORT_SERVICE_URL`, `..._ORDER_SERVICE_URL`, `..._INVENTORY_SERVICE_URL`, `..._STAFF_SERVICE_URL` | (Tuỳ chọn) Trỏ riêng từng nhóm API khi tách service |
+| `EXPO_PUBLIC_AUTH_SERVICE_URL`, `..._REPORT_SERVICE_URL`, `..._ORDER_SERVICE_URL`, `..._INVENTORY_SERVICE_URL`, `..._STAFF_SERVICE_URL` | (Tuỳ chọn) Trỏ riêng từng nhóm API; service nội bộ chỉ bind `127.0.0.1` nên trên điện thoại vẫn phải dùng gateway |
 
 Nếu thiếu `EXPO_PUBLIC_API_URL`: bản dev chạy bằng dữ liệu mẫu kèm cảnh báo, bản production báo lỗi
 ngay khi khởi động — app không bao giờ âm thầm dùng dữ liệu giả khi phát hành.
@@ -191,8 +204,9 @@ theo bảng `staff_permissions` (7 nhóm quyền):
 
 ## API
 
-Địa chỉ: `http://localhost:4000` (máy khác trong LAN: `http://<IP>:4000`). Danh sách endpoint luôn
-xem được ở `GET /api`.
+Địa chỉ: `http://localhost:5000` theo đặc tả SOA (máy khác trong LAN: `http://<IP>:5000`). Danh sách
+endpoint xem ở `GET /api`. Đường dẫn `/api/v1/...` của đặc tả trả `501 NOT_IMPLEMENTED` vì tham số chưa
+khớp; app dùng `/api/...`.
 
 **Xác thực**: `POST /api/auth/login` trả `accessToken` (HMAC-SHA256, hạn 12 giờ). Mọi API khác gửi
 `Authorization: Bearer <token>`.
@@ -220,7 +234,7 @@ xem được ở `GET /api`.
 | Nhập hàng | `POST /api/purchase-receipts`, `PATCH /api/purchase-receipts/:id`, `GET/PUT/DELETE /api/purchase-drafts[/:id]` |
 | Phiếu kho | `GET/POST /api/stock-transfers`, `PATCH /api/stock-transfers/:id/receive`, `…/report-shortage`, `…/cancel` |
 | Nhân viên | `GET/POST /api/staff`, `PATCH /api/staff/:id`, `PATCH /api/staff/:id/permissions`, `…/lock`, `…/unlock`, `POST /api/staff/:id/reset-password`, `DELETE /api/staff/:id` |
-| Thông báo | `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`, `GET /api/cleanup-requests/pending`, `PATCH /api/cleanup-requests/:id/decline` |
+| Thông báo | `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`, `DELETE /api/notifications/read` |
 
 Hợp đồng chi tiết: `backend/BACKEND_API_SPEC.md` và `backend/docs/expired-disposals-api.md`.
 
@@ -238,6 +252,8 @@ SQL Server `127.0.0.1:1433`, database **`StoreApp`**.
 
 - Lược đồ: `backend/sqlserver/schema.sql` · Dữ liệu mẫu: `backend/sqlserver/seed.sql`
 - Tạo mới / tạo lại: `cd backend && npm run db:init` / `npm run db:reset`
+- `npm run db:init` cũng bỏ bảng `cleanup_requests`/`cleanup_request_items` và thông báo loại `CLEANUP`
+  của bản cũ (nếu có); bảng thông báo dùng hạn lưu tự động thay cho phiếu dọn dẹp.
 - Mọi thao tác đổi tồn kho chạy trong transaction (`withTransaction`), tồn kho không bao giờ âm.
 
 ## Kiểm thử
@@ -254,8 +270,9 @@ my-mobile-app/
 ├─ backend/
 │  ├─ .env                  # cấu hình cổng + SQL Server (không commit)
 │  ├─ sqlserver/            # schema.sql, seed.sql, init.mjs
-│  ├─ gateway/server.mjs    # API Gateway: định tuyến tới 7 service (5000 + 4000)
-│  ├─ services/             # identity, catalog, inventory, order, loyalty, integration, report
+│  ├─ gateway/server.mjs    # API Gateway cổng 5000: định tuyến tới 7 service
+│  ├─ services/             # entrypoint từng service: identity, catalog, inventory, order, loyalty, integration, report
+│  ├─ docs/                 # tài liệu API bổ sung (huỷ hàng hết hạn)
 │  ├─ scripts/              # start-all.mjs (npm start/dev), staff-accounts.mjs (db:accounts)
 │  ├─ tests/                # node:test
 │  └─ src/
@@ -292,9 +309,9 @@ my-mobile-app/
 
 | Hiện tượng | Nguyên nhân | Cách xử lý |
 |---|---|---|
-| `Cổng 4000 đang bị tiến trình khác giữ` | Còn backend cũ đang chạy | Tắt tiến trình cũ hoặc đổi `PORT` |
+| `Cổng 5000 (hoặc 5001–5007) đang bị tiến trình khác giữ` | Còn backend cũ đang chạy | Tắt tiến trình cũ hoặc đổi `GATEWAY_PORT`/`<SERVICE>_PORT` |
 | `Không kết nối được CSDL` | Sai `SQL_*`, chưa bật TCP/IP 1433 | Kiểm tra `.env`, bật TCP/IP, chạy lại `db:init` |
 | App hiện dữ liệu mẫu | Thiếu `EXPO_PUBLIC_API_URL` | Tạo `frontend/.env.local`, khởi động lại Expo |
-| Điện thoại báo lỗi mạng | Gọi `localhost`, khác Wi-Fi, firewall chặn | Dùng IP LAN, `HOST=0.0.0.0`, mở cổng 4000 |
+| Điện thoại báo lỗi mạng | Gọi `localhost`, khác Wi-Fi, firewall chặn | Dùng IP LAN, `HOST=0.0.0.0`, mở cổng 5000 |
 | Tự về màn đăng nhập | Token hết hạn 12 giờ hoặc tài khoản bị khoá | Đăng nhập lại, kiểm tra trạng thái nhân viên |
 | `403` khi xem dữ liệu | Sai chi nhánh hoặc thiếu quyền | Dùng đúng tài khoản/chi nhánh, nhờ Admin cấp quyền |

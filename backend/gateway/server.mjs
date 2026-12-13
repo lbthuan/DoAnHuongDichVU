@@ -1,8 +1,7 @@
 /**
  * API Gateway — điểm vào duy nhất của hệ thống SOA (đặc tả mục 2.1).
  *
- * - Mở cổng 5000 theo đặc tả (`GATEWAY_PORT`) và cổng 4000 (`PORT`) để app Expo
- *   đang chạy không phải đổi cấu hình.
+ * - Mở duy nhất cổng 5000 theo đặc tả (`GATEWAY_PORT`); app Expo trỏ vào cổng này.
  * - Chỉ phục vụ đường dẫn `/api/...` mà app đang dùng; `/api/v1/...` của đặc tả
  *   trả 501 vì hợp động tham số chưa khớp (backend dùng `branchId`, `limit`...).
  * - Định tuyến theo tiền tố tới 7 service nội bộ (chỉ bind 127.0.0.1).
@@ -194,23 +193,16 @@ const handle = async (req, res) => {
 };
 
 const shownHost = config.host === '0.0.0.0' ? 'localhost' : config.host;
-const ports = [...new Set([config.gatewayPort, config.port])];
+const server = http.createServer(handle);
 
-const servers = ports.map((port) => {
-  const server = http.createServer(handle);
-  server.on('error', (error) => {
-    if (error.code === 'EADDRINUSE') {
-      console.error(`\n  [gateway] Cổng ${port} đang bị tiến trình khác giữ.`);
-      console.error('  Tắt tiến trình đó hoặc đổi PORT / GATEWAY_PORT trong backend/.env rồi chạy lại.\n');
-    } else {
-      console.error('[gateway] Lỗi server:', error);
-    }
-    process.exit(1);
-  });
-  server.listen(port, config.host, () => {
-    console.log(`  [gateway] http://${shownHost}:${port}`);
-  });
-  return server;
+server.on('error', (error) => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(`\n  [gateway] Cổng ${config.gatewayPort} đang bị tiến trình khác giữ.`);
+    console.error('  Tắt tiến trình đó hoặc đổi GATEWAY_PORT trong backend/.env rồi chạy lại.\n');
+  } else {
+    console.error('[gateway] Lỗi server:', error);
+  }
+  process.exit(1);
 });
 
 console.log('');
@@ -222,20 +214,19 @@ for (const [service, port] of Object.entries(config.servicePorts)) {
 }
 console.log('');
 console.log('  App Expo trỏ vào gateway (.env.local):');
-console.log(`  EXPO_PUBLIC_API_URL=http://${shownHost}:${config.port}`);
+console.log(`  EXPO_PUBLIC_API_URL=http://${shownHost}:${config.gatewayPort}`);
 console.log('');
+
+server.listen(config.gatewayPort, config.host, () => {
+  console.log(`  [gateway] http://${shownHost}:${config.gatewayPort}`);
+  console.log(`  [gateway] bind theo HOST=${config.host} · cổng ${config.gatewayPort}`);
+});
 
 const shutdown = (signal) => {
   console.log(`\n  [gateway] Nhận ${signal}, đang dừng...`);
   const forceExit = setTimeout(() => process.exit(1), 5000);
   forceExit.unref();
-  let pending = servers.length;
-  for (const server of servers) {
-    server.close(() => {
-      pending -= 1;
-      if (pending <= 0) process.exit(0);
-    });
-  }
+  server.close(() => process.exit(0));
 };
 
 process.on('SIGINT', () => shutdown('SIGINT'));

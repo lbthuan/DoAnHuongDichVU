@@ -23,7 +23,7 @@ Quy ước URL: biến môi trường là **origin** (VD `https://api.cuahang.vn
 
 ### 1.1. Gateway và service đang chạy
 
-Backend chạy 8 tiến trình theo đúng kiến trúc SOA: API Gateway (cổng **5000**, mở thêm **4000** cho app Expo) và 7 service nội bộ `identity` 5001, `catalog` 5002, `inventory` 5003, `order` 5004, `loyalty` 5005, `integration` 5006, `report` 5007 — mỗi service chỉ bind `127.0.0.1` và có `GET /health` riêng.
+Backend chạy 8 tiến trình theo đúng kiến trúc SOA: API Gateway (cổng **5000**, app gọi vào cổng này) và 7 service nội bộ `identity` 5001, `catalog` 5002, `inventory` 5003, `order` 5004, `loyalty` 5005, `integration` 5006, `report` 5007 — mỗi service chỉ bind `127.0.0.1` và có `GET /health` riêng.
 
 - Gateway chỉ phục vụ đường dẫn `/api/...` (app đang dùng). `/api/v1/...` của đặc tả và `/soap/...` trả **501 `NOT_IMPLEMENTED`**.
 - Lý do: hợp đồng tham số chưa khớp (backend dùng `branchId` thay `storeId`, `limit` thay `size`, doanh thu theo `period`/`days` thay `from`/`to`), nên không mở alias để tránh trả sai dữ liệu.
