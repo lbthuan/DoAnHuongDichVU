@@ -564,7 +564,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sku: product.sku,
         name: product.name,
         currentStock: 0,
-        minThreshold: 5,
+        minThreshold: 10,
         unit: product.unit,
         price: product.price,
         category: product.category,
@@ -588,6 +588,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           importPrice: line.importPrice,
         }))
       );
+      // Tải lại tồn kho thật từ server: id dòng, ngưỡng cảnh báo và sản phẩm mới
+      // phải khớp dữ liệu server (id tạm ở trên chỉ để hiện ngay).
+      try {
+        setInventory(await inventoryService.getInventory());
+      } catch {
+        // Không tải lại được thì giữ số liệu vừa cộng tại chỗ.
+      }
       showSuccess(res.message ?? `Đã lưu phiếu nhập ${input.code}`);
     } catch (error) {
       showError(error, 'Không thể lưu phiếu nhập kho.');

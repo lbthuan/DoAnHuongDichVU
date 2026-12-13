@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../../constants/Colors';
 import { useApp } from '../../../context/AppContext';
@@ -92,6 +92,13 @@ export default function InventoryScreen() {
     setDropZone(null);
     setIsOverDropZone(false);
   };
+
+  // Quay lại tab sau khi nhập/chuyển kho ở màn khác thì tải lại tồn kho thật.
+  useFocusEffect(
+    useCallback(() => {
+      void refreshAll();
+    }, [refreshAll])
+  );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
