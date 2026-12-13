@@ -1,0 +1,242 @@
+/**
+ * API Gateway — điểm vào duy nhất của hệ thống SOA (đặc tả mục 2.1).
+ *
+ * - Mở cổng 5000 theo đặc tả (`GATEWAY_PORT`) và cổng 4000 (`PORT`) để app Expo
+ *   đang chạy không phải đổi cấu hình.
+ * - Chỉ phục vụ đường dẫn `/api/...` mà app đang dùng; `/api/v1/...` của đặc tả
+ *   trả 501 vì hợp động tham số chưa khớp (backend dùng `branchId`, `limit`...).
+ * - Định tuyến theo tiền tố tới 7 service nội bộ (chỉ bind 127.0.0.1).
+ * - Gắn header nội bộ X-User-Id, X-Store-Id, X-Trace-Id, X-Client-Platform
+ *   (service vẫn tự xác thực token, nên header chỉ phục vụ log/đối soát).
+ */
+import crypto from 'node:crypto';
+import http from 'node:http';
+import { config } from '../src/config.mjs';
+import { corsHeaders, sendJson, sendSuccess } from '../src/http/respond.mjs';
+import { verifyToken } from '../src/middleware/auth.mjs';
+import { ENDPOINTS } from '../src/routes/index.mjs';
+
+const startedAt = Date.now();
+
+/** Đường dẫn app Expo đang dùng (giữ nguyên, không đổi để không phá app). */
+const LEGACY_ROUTES = [
+  { prefix: '/api/auth', service: 'identity' },
+  { prefix: '/api/branches', service: 'identity' },
+  { prefix: '/api/staff', service: 'identity' },
+  { prefix: '/api/notifications', service: 'identity' },
+  { prefix: '/api/inventory', service: 'inventory' },
+  { prefix: '/api/purchase-receipts', service: 'inventory' },
+  { prefix: '/api/purchase-drafts', service: 'inventory' },
+  { prefix: '/api/stock-transfers', service: 'inventory' },
+  { prefix: '/api/products', service: 'catalog' },
+  { prefix: '/api/orders', service: 'order' },
+  { prefix: '/api/dashboard', service: 'report' },
+];
+
+const matchesPrefix = (pathname, prefix) =>
+  pathname === prefix || pathname.startsWith(`${prefix}/`);
+
+const resolveTarget = (pathname) => {
+  for (const route of LEGACY_ROUTES) {
+    if (matchesPrefix(pathname, route.prefix)) {
+      return { service: route.service, path: pathname };
+    }
+  }
+  if (matchesPrefix(pathname, '/api/v1') || matchesPrefix(pathname, '/soap')) {
+    return { notImplemented: true };
+  }
+  return null;
+};
+
+const probe = (port) =>
+  new Promise((resolve) => {
+    const request = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 400 }, (response) => {
+      response.resume();
+      resolve(response.statusCode === 200 ? 'up' : `http-${response.statusCode}`);
+    });
+    request.on('timeout', () => {
+      request.destroy();
+      resolve('timeout');
+    });
+    request.on('error', () => resolve('down'));
+  });
+
+const proxy = (req, res, target, search) => {
+  const port = config.servicePorts[target.service];
+  const headers = { ...req.headers };
+  headers.host = `127.0.0.1:${port}`;
+  headers['x-forwarded-by'] = 'api-gateway';
+  headers['x-forwarded-for'] = req.headers['x-forwarded-for'] ?? req.socket?.remoteAddress ?? '';
+  headers['x-trace-id'] = req.headers['x-trace-id'] ?? `trc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  headers['x-client-platform'] = req.headers['x-client-platform'] ?? 'unknown';
+
+  const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim();
+  const payload = token ? verifyToken(token) : null;
+  if (payload?.sub) headers['x-user-id'] = payload.sub;
+
+  const branchId = new URL(req.url ?? '/', 'http://localhost').searchParams.get('branchId');
+  if (branchId && branchId !== 'ALL') headers['x-store-id'] = branchId;
+
+  const upstream = http.request(
+    { host: '127.0.0.1', port, method: req.method, path: `${target.path}${search}`, headers },
+    (response) => {
+      res.writeHead(response.statusCode ?? 502, response.headers);
+      response.pipe(res);
+    }
+  );
+
+  upstream.on('error', (error) => {
+    console.error(`[gateway] ${target.service} lỗi: ${error.message}`);
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    sendJson(
+      res,
+      502,
+      {
+        success: false,
+        error: {
+          code: 'SERVICE_UNAVAILABLE',
+          message: `Service ${target.service} chưa chạy hoặc không phản hồi.`,
+        },
+      },
+      req.headers.origin ?? ''
+    );
+  });
+
+  req.pipe(upstream);
+};
+
+const handle = async (req, res) => {
+  const origin = req.headers.origin ?? '';
+  const method = req.method ?? 'GET';
+
+  if (method === 'OPTIONS') {
+    res.writeHead(204, corsHeaders(origin));
+    res.end();
+    return;
+  }
+
+  let url;
+  try {
+    url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+  } catch {
+    sendJson(res, 400, { success: false, error: { code: 'VALIDATION_ERROR', message: 'Đường dẫn không hợp lệ.' } }, origin);
+    return;
+  }
+  const { pathname } = url;
+
+  // Health của gateway: trạng thái gateway + 7 service nội bộ.
+  if ((pathname === '/health' || pathname === '/api/health') && method === 'GET') {
+    const entries = Object.entries(config.servicePorts);
+    const statuses = await Promise.all(
+      entries.map(async ([service, port]) => [service, { port, status: await probe(port) }])
+    );
+    const services = Object.fromEntries(statuses);
+    const allUp = statuses.every(([, info]) => info.status === 'up');
+    sendSuccess(
+      res,
+      {
+        data: {
+          status: allUp ? 'ok' : 'degraded',
+          service: 'api-gateway',
+          uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
+          services,
+        },
+      },
+      origin
+    );
+    return;
+  }
+
+  if ((pathname === '/' || pathname === '/api') && method === 'GET') {
+    sendSuccess(
+      res,
+      {
+        data: {
+          name: 'Store Manager Backend',
+          service: 'api-gateway',
+          architecture: 'SOA — API Gateway + 7 service nội bộ',
+          version: '1.0.0',
+          database: config.databaseLabel,
+          services: Object.entries(config.servicePorts).map(([service, port]) => ({ service, port })),
+          endpoints: ENDPOINTS,
+        },
+      },
+      origin
+    );
+    return;
+  }
+
+  const target = resolveTarget(pathname);
+  if (!target) {
+    sendJson(res, 404, { success: false, error: { code: 'NOT_FOUND', message: 'Không tìm thấy endpoint.' } }, origin);
+    return;
+  }
+  if (target.notImplemented) {
+    sendJson(
+      res,
+      501,
+      {
+        success: false,
+        error: {
+          code: 'NOT_IMPLEMENTED',
+          message: `Endpoint "${pathname}" thuộc đặc tả SOA nhưng chưa được backend mở. Dùng /api/... (xem GET /api).`,
+        },
+      },
+      origin
+    );
+    return;
+  }
+
+  proxy(req, res, target, url.search);
+};
+
+const shownHost = config.host === '0.0.0.0' ? 'localhost' : config.host;
+const ports = [...new Set([config.gatewayPort, config.port])];
+
+const servers = ports.map((port) => {
+  const server = http.createServer(handle);
+  server.on('error', (error) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(`\n  [gateway] Cổng ${port} đang bị tiến trình khác giữ.`);
+      console.error('  Tắt tiến trình đó hoặc đổi PORT / GATEWAY_PORT trong backend/.env rồi chạy lại.\n');
+    } else {
+      console.error('[gateway] Lỗi server:', error);
+    }
+    process.exit(1);
+  });
+  server.listen(port, config.host, () => {
+    console.log(`  [gateway] http://${shownHost}:${port}`);
+  });
+  return server;
+});
+
+console.log('');
+console.log('  Store Manager Backend — API Gateway (SOA)');
+console.log(`  → CSDL: ${config.databaseLabel}`);
+console.log('  → Service nội bộ:');
+for (const [service, port] of Object.entries(config.servicePorts)) {
+  console.log(`     • ${service.padEnd(12)} http://127.0.0.1:${port}`);
+}
+console.log('');
+console.log('  App Expo trỏ vào gateway (.env.local):');
+console.log(`  EXPO_PUBLIC_API_URL=http://${shownHost}:${config.port}`);
+console.log('');
+
+const shutdown = (signal) => {
+  console.log(`\n  [gateway] Nhận ${signal}, đang dừng...`);
+  const forceExit = setTimeout(() => process.exit(1), 5000);
+  forceExit.unref();
+  let pending = servers.length;
+  for (const server of servers) {
+    server.close(() => {
+      pending -= 1;
+      if (pending <= 0) process.exit(0);
+    });
+  }
+};
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

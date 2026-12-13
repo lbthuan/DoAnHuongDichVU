@@ -9,8 +9,8 @@ Node.js + SQL Server (package `mssql`), database **`StoreApp`**.
 cd backend
 npm install           # cài mssql (chỉ lần đầu)
 npm run db:init       # tạo schema + seed 20 sản phẩm (chỉ lần đầu)
-npm start             # http://127.0.0.1:4000
-npm run dev           # tự khởi động lại khi sửa code (--watch)
+npm start             # API Gateway (4000 + 5000) + 7 service nội bộ (5001–5007)
+npm run dev           # như trên, tự khởi động lại khi sửa code (--watch)
 npm run db:reset      # tạo lại toàn bộ schema + seed
 ```
 
@@ -105,18 +105,41 @@ theo dõi lượng còn lại riêng cho từng lô.
 
 Mật khẩu tài khoản lưu dạng hash scrypt (`accounts.password_hash`), không lưu chữ thô.
 
-## Kiến trúc
+## Kiến trúc (SOA)
+
+Hệ thống chạy **8 tiến trình**: 1 API Gateway (điểm vào duy nhất) và 7 service
+nghiệp vụ, mỗi service một cổng riêng và `GET /health` riêng theo đặc tả.
+
+| Service | Cổng | Phụ trách |
+|---|---|---|
+| API Gateway | **5000** (đặc tả) + **4000** (app Expo đang dùng) | định tuyến, CORS, header `X-User-Id`/`X-Store-Id`/`X-Trace-Id` |
+| identity | 5001 | đăng nhập, hồ sơ, chi nhánh, nhân viên + phân quyền, thông báo (+ tự dọn thông báo quá hạn lưu) |
+| catalog | 5002 | sản phẩm (giá bán) |
+| inventory | 5003 | tồn kho, phiếu nhập, nháp phiếu nhập, chuyển kho, huỷ hàng hết hạn |
+| order | 5004 | đơn hàng |
+| loyalty | 5005 | khách hàng thân thiết (chưa triển khai — trả 501) |
+| integration | 5006 | hoá đơn điện tử / SOAP (chưa triển khai — trả 501) |
+| report | 5007 | dashboard, doanh thu, top sản phẩm (chỉ đọc) |
+
+Service chỉ mở trên `127.0.0.1`; app và web đi qua gateway. Gateway phục vụ
+đường dẫn `/api/...` mà app đang dùng; đường dẫn `/api/v1/...` trong đặc tả trả
+**501** vì hợp đồng tham số chưa khớp (backend dùng `branchId`, `limit`…).
+Đổi cổng bằng `GATEWAY_PORT`, `IDENTITY_PORT`, `CATALOG_PORT`, `INVENTORY_PORT`,
+`ORDER_PORT`, `LOYALTY_PORT`, `INTEGRATION_PORT`, `REPORT_PORT` trong `backend/.env`.
 
 ```
 backend/
+├── gateway/server.mjs        # API Gateway: định tuyến + header nội bộ
+├── services/<tên>/server.mjs # entrypoint từng service (cổng riêng)
+├── scripts/start-all.mjs     # npm start / npm run dev: chạy cả 8 tiến trình
 ├── sqlserver/
 │   ├── schema.sql          # DDL T-SQL (bảng, view, index)
 │   ├── seed.sql            # dữ liệu mẫu — INSERT thuần SQL
 │   └── init.mjs            # npm run db:init / db:reset
 └── src/
-    ├── server.mjs          # entrypoint: http server, log, shutdown
+    ├── runtime.mjs         # khung chạy service: listen, tác vụ nền, shutdown
     ├── app.mjs             # ghép router + auth + envelope JSON
-    ├── config.mjs          # đọc .env / biến môi trường
+    ├── config.mjs          # đọc .env / biến môi trường (cổng service)
     ├── db/
     │   ├── connection.mjs  # FILE KẾT NỐI + transaction
     │   └── rows.mjs        # SQL row → DTO app
@@ -125,11 +148,12 @@ backend/
     │   └── respond.mjs     # CORS, envelope, đọc body
     ├── middleware/auth.mjs # Bearer token + phân quyền chi nhánh
     ├── repositories/       # chỉ SQL: catalog, orders, transfers, staff, dashboard
-    ├── services/           # nghiệp vụ + transaction
-    └── routes/             # khai báo endpoint
+    ├── services/           # nghiệp vụ + transaction (dùng chung giữa service)
+    └── routes/             # khai báo endpoint, gom nhóm theo service (index.mjs)
 ```
 
-Luồng một request: `server → app (auth, router) → route → service → repository → SQL Server`.
+Luồng một request: `client → gateway (định tuyến, gắn header) → service → app (auth, router) → route → service → repository → SQL Server`.
+Tác vụ nền: quét hàng cận hạn chạy trong `inventory`, quét dọn dẹp thông báo chạy trong `identity`.
 
 Quy tắc nghiệp vụ quan trọng nằm ở `services/`:
 

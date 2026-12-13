@@ -114,8 +114,8 @@ Chạy **giả lập Android**: dùng `http://10.0.2.2:4000`.
 
 | Thư mục | Lệnh | Việc làm |
 |---|---|---|
-| `backend` | `npm start` | Chạy API ở cổng 4000 |
-| `backend` | `npm run dev` | Chạy kèm tự khởi động lại khi sửa code |
+| `backend` | `npm start` | Chạy API Gateway (4000 + 5000) và 7 service nội bộ (5001–5007) |
+| `backend` | `npm run dev` | Như trên, kèm tự khởi động lại khi sửa code |
 | `backend` | `npm test` | Chạy bộ test `node:test` (21 test) |
 | `backend` | `npm run db:init` / `npm run db:reset` | Tạo mới / tạo lại schema + dữ liệu mẫu |
 | `backend` | `npm run db:accounts` | Cấp/đặt lại tài khoản cho toàn bộ nhân viên |
@@ -128,7 +128,9 @@ Chạy **giả lập Android**: dùng `http://10.0.2.2:4000`.
 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
-| `PORT` / `HOST` | `4000` / `127.0.0.1` | Cổng và địa chỉ lắng nghe (dùng `0.0.0.0` khi test trên điện thoại) |
+| `PORT` / `HOST` | `4000` / `127.0.0.1` | Cổng và địa chỉ lắng nghe của API Gateway (dùng `0.0.0.0` khi test trên điện thoại) |
+| `GATEWAY_PORT` | `5000` | Cổng API Gateway theo đặc tả SOA (mở song song với `PORT`) |
+| `IDENTITY_PORT`, `CATALOG_PORT`, `INVENTORY_PORT`, `ORDER_PORT`, `LOYALTY_PORT`, `INTEGRATION_PORT`, `REPORT_PORT` | `5001`–`5007` | Cổng nội bộ của từng service (chỉ bind `127.0.0.1`) |
 | `SQL_SERVER` / `SQL_PORT` | `127.0.0.1` / `1433` | Địa chỉ SQL Server |
 | `SQL_DATABASE` | `StoreApp` | Tên database |
 | `SQL_USER` / `SQL_PASSWORD` | — | Login SQL (driver Node không hỗ trợ Windows Authentication) |
@@ -230,7 +232,7 @@ SQL Server `127.0.0.1:1433`, database **`StoreApp`**.
 |---|---|
 | Danh mục | `branches`, `products`, `inventory`, `inventory_lots` |
 | Bán hàng | `orders`, `order_items` |
-| Kho | `stock_transfers`, `stock_transfer_items`, `stock_transfer_shortage_lines`, `purchase_drafts`, `expired_disposals`, `expired_disposal_evidence`, `cleanup_requests`, `cleanup_request_items` |
+| Kho | `stock_transfers`, `stock_transfer_items`, `stock_transfer_shortage_lines`, `purchase_drafts`, `expired_disposals`, `expired_disposal_evidence` |
 | Nhân sự | `staff`, `staff_branch_assignments`, `staff_permissions`, `accounts` |
 | Khác | `notifications`, `dashboard_overviews`, `revenue_points` |
 
@@ -252,10 +254,12 @@ my-mobile-app/
 ├─ backend/
 │  ├─ .env                  # cấu hình cổng + SQL Server (không commit)
 │  ├─ sqlserver/            # schema.sql, seed.sql, init.mjs
-│  ├─ scripts/              # staff-accounts.mjs (db:accounts)
+│  ├─ gateway/server.mjs    # API Gateway: định tuyến tới 7 service (5000 + 4000)
+│  ├─ services/             # identity, catalog, inventory, order, loyalty, integration, report
+│  ├─ scripts/              # start-all.mjs (npm start/dev), staff-accounts.mjs (db:accounts)
 │  ├─ tests/                # node:test
 │  └─ src/
-│     ├─ server.mjs         # entrypoint: đọc .env, mở cổng, quét cận hạn/dọn thông báo
+│     ├─ runtime.mjs        # khung chạy service: listen, tác vụ nền, shutdown
 │     ├─ app.mjs            # router, CORS, envelope, rate limit đăng nhập
 │     ├─ routes/            # endpoint + quyền từng route
 │     ├─ services/          # nghiệp vụ, transaction

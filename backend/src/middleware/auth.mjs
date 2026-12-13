@@ -25,7 +25,8 @@ export const signToken = (userId) => {
   return `${header}.${payload}.${signature}`;
 };
 
-const verifyToken = (token) => {
+/** Kiểm tra chữ ký + hạn token (API Gateway dùng để gắn X-User-Id). */
+export const verifyToken = (token) => {
   const [header, payload, signature] = token.split('.');
   if (!header || !payload || !signature) return null;
 

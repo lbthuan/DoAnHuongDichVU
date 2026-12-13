@@ -38,6 +38,11 @@ const rawCleanupWeeklyDays = Number(env('CLEANUP_WEEKLY_DAYS', '7'));
 const positiveDays = (value, fallback) =>
   Number.isInteger(value) && value > 0 ? value : fallback;
 
+const positivePort = (value, fallback) => {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 && parsed < 65536 ? parsed : fallback;
+};
+
 export const config = {
   env: env('NODE_ENV', 'development'),
   host: env('HOST', '127.0.0.1'),
@@ -72,6 +77,21 @@ export const config = {
   cleanupGraceDays: positiveDays(rawCleanupGraceDays, 7),
   /** Mỗi tuần (7 ngày) gửi một phiếu dọn dẹp mới */
   cleanupWeeklyDays: positiveDays(rawCleanupWeeklyDays, 7),
+  /**
+   * Kiến trúc SOA: API Gateway mở cổng 5000 theo đặc tả, vẫn mở thêm `port`
+   * (mặc định 4000) để app Expo đang chạy không phải đổi cấu hình.
+   */
+  gatewayPort: positivePort(env('GATEWAY_PORT', ''), 5000),
+  /** Cổng riêng của từng microservice — chỉ bind 127.0.0.1 (nội bộ). */
+  servicePorts: {
+    identity: positivePort(env('IDENTITY_PORT', ''), 5001),
+    catalog: positivePort(env('CATALOG_PORT', ''), 5002),
+    inventory: positivePort(env('INVENTORY_PORT', ''), 5003),
+    order: positivePort(env('ORDER_PORT', ''), 5004),
+    loyalty: positivePort(env('LOYALTY_PORT', ''), 5005),
+    integration: positivePort(env('INTEGRATION_PORT', ''), 5006),
+    report: positivePort(env('REPORT_PORT', ''), 5007),
+  },
 };
 
 if (config.env === 'production') {

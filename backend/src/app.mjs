@@ -1,23 +1,29 @@
 /**
- * Ứng dụng HTTP: ghép router + xác thực + envelope JSON.
- * Không framework ngoài — chỉ node:http, đủ cho quy mô app này.
+ * Ứng dụng HTTP dùng chung cho mọi microservice: router + xác thực + envelope JSON.
+ * Không framework ngoài — chỉ node:http. Mỗi service truyền nhóm route của mình
+ * vào `registerRoutes`, nhờ vậy request/response giữ nguyên một khuôn.
  */
-import { config } from './config.mjs';
 import { getDatabase } from './db/connection.mjs';
-import { buildRouter, ENDPOINTS } from './routes/index.mjs';
+import { createRouter } from './http/router.mjs';
 import { corsHeaders, sendError, sendSuccess } from './http/respond.mjs';
 import { authenticate, assertRequestPermission } from './middleware/auth.mjs';
 import { AppError } from './utils/errors.mjs';
-import { countProducts } from './repositories/catalog.repository.mjs';
 
 const startedAt = Date.now();
 const loginFailures = new Map();
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 5;
 
-export const createApp = () => {
+/** IP thật của client: gateway chuyển tiếp qua X-Forwarded-For. */
+const clientAddress = (req) =>
+  (req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() ||
+  req.socket?.remoteAddress ||
+  'unknown';
+
+export const createApp = ({ name, registerRoutes }) => {
   const db = getDatabase();
-  const router = buildRouter();
+  const router = createRouter();
+  registerRoutes(router);
 
   return async (req, res) => {
     const origin = req.headers.origin ?? '';
@@ -38,32 +44,15 @@ export const createApp = () => {
       }
       const { pathname } = url;
 
-      // GET / hoặc GET /api → thông tin backend, không cần đăng nhập.
-      if ((pathname === '/' || pathname === '/api') && method === 'GET') {
-        sendSuccess(
-          res,
-          {
-            data: {
-              name: 'Store Manager Backend',
-              version: '1.0.0',
-              database: config.databaseLabel,
-              endpoints: ENDPOINTS,
-            },
-          },
-          origin
-        );
-        return;
-      }
-
-      // Health check cho monitoring / kiểm tra nhanh khi chạy.
-      if (pathname === '/api/health' && method === 'GET') {
+      // Health check cho API Gateway và monitoring (đặc tả: mỗi service có GET /health).
+      if ((pathname === '/health' || pathname === '/api/health') && method === 'GET') {
         sendSuccess(
           res,
           {
             data: {
               status: 'ok',
+              service: name,
               database: 'connected',
-              products: await countProducts(db),
               uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
             },
           },
@@ -83,7 +72,7 @@ export const createApp = () => {
       const auth = route.public ? null : await authenticate(db, req);
       if (auth) await assertRequestPermission(db, auth, route);
       const query = Object.fromEntries(url.searchParams.entries());
-      const loginKey = pathname === '/api/auth/login' ? (req.socket?.remoteAddress ?? 'unknown') : null;
+      const loginKey = pathname === '/api/auth/login' ? clientAddress(req) : null;
       if (loginKey) {
         const attempt = loginFailures.get(loginKey);
         if (attempt && attempt.expiresAt > Date.now() && attempt.count >= LOGIN_MAX_FAILURES) {

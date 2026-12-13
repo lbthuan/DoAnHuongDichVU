@@ -36,14 +36,6 @@ export const registerInventoryRoutes = (router) => {
     { permission: 'inventory' }
   );
 
-  // Chỉ Quản lý được Admin cấp quyền hoặc Admin mới xem/chỉnh giá bán.
-  router.patch(
-    '/api/products/:sku/price',
-    async ({ db, auth, params, req }) =>
-      inventoryService.setPrice(db, auth, params.sku, await readJsonBody(req)),
-    { permission: 'pricing' }
-  );
-
   router.post(
     '/api/purchase-receipts',
     async ({ db, auth, req }) => inventoryService.purchaseReceipt(db, auth, await readJsonBody(req)),

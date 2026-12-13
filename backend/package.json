@@ -8,8 +8,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "start": "node src/server.mjs",
-    "dev": "node --watch src/server.mjs",
+    "start": "node scripts/start-all.mjs",
+    "dev": "node scripts/start-all.mjs --watch",
     "test": "node --test",
     "db:init": "node sqlserver/init.mjs",
     "db:accounts": "node scripts/staff-accounts.mjs",

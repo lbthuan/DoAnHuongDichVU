@@ -12,7 +12,8 @@ export const corsHeaders = (origin) => {
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
-    'Access-Control-Allow-Headers': 'Accept,Content-Type,Authorization',
+    'Access-Control-Allow-Headers':
+      'Accept,Content-Type,Authorization,X-Client-Platform,X-Trace-Id,Idempotency-Key',
     'Access-Control-Max-Age': '600',
     Vary: 'Origin',
     'Cache-Control': 'no-store',

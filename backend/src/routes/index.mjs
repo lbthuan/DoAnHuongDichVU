@@ -1,5 +1,5 @@
-import { createRouter } from '../http/router.mjs';
 import { registerAuthRoutes } from './auth.routes.mjs';
+import { registerCatalogRoutes } from './catalog.routes.mjs';
 import { registerDashboardRoutes } from './dashboard.routes.mjs';
 import { registerInventoryRoutes } from './inventory.routes.mjs';
 import { registerOrderRoutes } from './orders.routes.mjs';
@@ -9,21 +9,40 @@ import { registerNotificationRoutes } from './notifications.routes.mjs';
 import { registerPurchaseDraftRoutes } from './purchaseDrafts.routes.mjs';
 import { registerCleanupRoutes } from './cleanup.routes.mjs';
 
-export const buildRouter = () => {
-  const router = createRouter();
-  registerAuthRoutes(router);
-  registerDashboardRoutes(router);
-  registerOrderRoutes(router);
-  registerInventoryRoutes(router);
-  registerTransferRoutes(router);
-  registerStaffRoutes(router);
-  registerNotificationRoutes(router);
-  registerPurchaseDraftRoutes(router);
-  registerCleanupRoutes(router);
-  return router;
+/**
+ * Kiến trúc SOA: mỗi microservice chỉ đăng ký nhóm route của mình.
+ *   identity     :5001  tài khoản, chi nhánh, nhân viên, thông báo, dọn dẹp
+ *   catalog      :5002  sản phẩm (giá bán)
+ *   inventory    :5003  tồn kho, phiếu nhập, nháp phiếu nhập, chuyển kho, huỷ hàng hết hạn
+ *   order        :5004  đơn hàng
+ *   loyalty      :5005  khách hàng thân thiết (chưa triển khai)
+ *   integration  :5006  hoá đơn điện tử / SOAP (chưa triển khai)
+ *   report       :5007  dashboard, doanh thu, top sản phẩm (chỉ đọc)
+ * Cổng đọc từ src/config.mjs; API Gateway (gateway/server.mjs) định tuyến tới đây.
+ */
+export const SERVICE_ROUTE_GROUPS = {
+  identity: [
+    registerAuthRoutes,
+    registerStaffRoutes,
+    registerNotificationRoutes,
+    registerCleanupRoutes,
+  ],
+  catalog: [registerCatalogRoutes],
+  inventory: [registerInventoryRoutes, registerTransferRoutes, registerPurchaseDraftRoutes],
+  order: [registerOrderRoutes],
+  loyalty: [],
+  integration: [],
+  report: [registerDashboardRoutes],
 };
 
-/** Danh sách endpoint công bố ở GET /api và README. */
+/** Đăng ký route của đúng một service (dùng khi chạy tách tiến trình). */
+export const registerServiceRoutes = (router, service) => {
+  const group = SERVICE_ROUTE_GROUPS[service];
+  if (!group) throw new Error(`Service không hợp lệ: ${service}`);
+  for (const register of group) register(router);
+};
+
+/** Danh sách endpoint công bố ở GET /api của API Gateway. */
 export const ENDPOINTS = [
   'POST   /api/auth/login',
   'GET    /api/auth/me',
