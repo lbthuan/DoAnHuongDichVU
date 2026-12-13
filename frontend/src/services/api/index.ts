@@ -6,4 +6,3 @@ export * from './orderService';
 export * from './inventoryService';
 export * from './staffService';
 export * from './notificationService';
-export * from './cleanupService';

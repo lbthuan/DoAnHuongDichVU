@@ -902,9 +902,13 @@ Các endpoint yêu cầu đăng nhập; dữ liệu luôn được giới hạn 
 | GET | `/api/notifications?limit=50` | Trả danh sách mới nhất và số chưa đọc; `limit` từ 1 đến 100. |
 | PATCH | `/api/notifications/:id/read` | Đánh dấu một thông báo đã đọc; gọi lặp lại vẫn thành công nếu thông báo thuộc tài khoản. |
 | PATCH | `/api/notifications/read-all` | Đánh dấu tất cả thông báo của tài khoản đã đọc. |
-| GET | `/api/cleanup-requests/pending` | Phiếu dọn dẹp đang chờ của tài khoản; không có thì `data: null`. |
-| PATCH | `/api/cleanup-requests/:id/decline` | Từ chối dọn dẹp phiếu đang chờ của chính tài khoản. |
+| DELETE | `/api/notifications/read` | Xoá ngay mọi thông báo **đã đọc** của tài khoản; trả `{ "data": { "removed": n } }`. |
 
-Mỗi tuần backend tạo một phiếu dọn dẹp cho tài khoản có thông báo **đã đọc** cũ hơn `CLEANUP_RETENTION_DAYS` (mặc định 7 ngày) và gửi thông báo loại `CLEANUP` kèm mã phiếu, số thông báo và hạn xử lý. Người dùng có `CLEANUP_GRACE_DAYS` (mặc định 7 ngày) để từ chối; từ chối thì giữ nguyên thông báo, không từ chối thì hệ thống tự xoá đúng các thông báo đã chụp trong phiếu. Phiếu mới chỉ được tạo khi tài khoản không còn phiếu đang chờ và phiếu gần nhất đã quá `CLEANUP_WEEKLY_DAYS` (mặc định 7 ngày). Thông báo **chưa đọc** không bao giờ bị dọn dẹp. Khi từ chối, các thông báo trong phiếu được giữ làm danh sách miễn và không bị chụp lại ở các tuần sau. Sau khi từ chối/hoàn tất, thông báo `CLEANUP` của phiếu được cập nhật lại nội dung và đánh dấu đã đọc để không còn câu "sẽ bị xoá" sai. Mỗi item phiếu dọn dẹp có `id`, `notificationCode`, `itemCount`, `status`, `createdAt`, `expiresAt`.
+Backend tự xoá thông báo **đã đọc** khi quá hạn lưu, tính từ `read_at`:
+chuyển kho (`STOCK_TRANSFER`) và cảnh báo hạn dùng (`EXPIRY`) 30 ngày, đổi quyền
+nhân viên (`STAFF_PERMISSION`) 90 ngày, huỷ hàng hết hạn (`EXPIRED_DISPOSAL`)
+180 ngày. Job chạy mỗi giờ trong service `identity`. Thông báo **chưa đọc**
+không bao giờ bị xoá tự động. Không có phiếu dọn dẹp, không gửi thông báo hỏi
+và không có thao tác từ chối.
 
 Response `GET` có dạng `{ "data": { "items": [], "unreadCount": 0 } }`. Mỗi item có `id`, `type`, `title`, `message`, `isRead`, `createdAt` và các trường điều hướng tùy chọn `targetPath`, `entityType`, `entityId`. Phiếu chuyển kho tạo thông báo cho nhân viên đang hoạt động thuộc cả chi nhánh gửi và nhận khi phiếu được tạo, nhận hàng, báo thiếu hoặc huỷ; các thông báo này mở tab Phiếu kho. Mọi thông báo gửi tới tài khoản nhân viên đều có bản sao gửi tới Admin hệ thống. Khi quyền hoặc vai trò nhân viên được đổi, nhân viên nhận thông báo liệt kê quyền thay đổi và các chi nhánh áp dụng; Admin nhận bản sao có nêu tên nhân viên liên quan. Việc đọc thông báo được theo dõi riêng trên từng tài khoản.

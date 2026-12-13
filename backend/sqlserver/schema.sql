@@ -22,8 +22,6 @@ DROP TABLE IF EXISTS dbo.orders;
 DROP TABLE IF EXISTS dbo.inventory;
 DROP TABLE IF EXISTS dbo.products;
 DROP TABLE IF EXISTS dbo.staff_permissions;
-DROP TABLE IF EXISTS dbo.cleanup_request_items;
-DROP TABLE IF EXISTS dbo.cleanup_requests;
 DROP TABLE IF EXISTS dbo.notifications;
 DROP TABLE IF EXISTS dbo.accounts;
 DROP TABLE IF EXISTS dbo.staff;
@@ -337,44 +335,6 @@ GO
 CREATE UNIQUE INDEX ux_notifications_recipient_idempotency
   ON dbo.notifications(recipient_user_id, idempotency_key)
   WHERE idempotency_key IS NOT NULL;
-GO
-
--- ---------------------------------------------------------------------
---  Phiếu dọn dẹp thông báo cũ (gửi mỗi tuần, chờ từ chối 7 ngày)
--- ---------------------------------------------------------------------
-CREATE TABLE dbo.cleanup_requests (
-  id                  NVARCHAR(40)  NOT NULL CONSTRAINT PK_cleanup_requests PRIMARY KEY,
-  recipient_user_id   NVARCHAR(20)  NOT NULL,
-  notification_code   NVARCHAR(30)  NOT NULL,
-  item_count          INT           NOT NULL,
-  status              NVARCHAR(20)  NOT NULL CONSTRAINT DF_cleanup_status DEFAULT N'PENDING',
-  created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_cleanup_created DEFAULT SYSDATETIME(),
-  expires_at          DATETIME2(0)  NOT NULL,
-  resolved_at         DATETIME2(0)  NULL,
-  CONSTRAINT FK_cleanup_requests_recipient FOREIGN KEY (recipient_user_id)
-    REFERENCES dbo.accounts(user_id) ON DELETE CASCADE,
-  CONSTRAINT CK_cleanup_status CHECK (
-    status IN (N'PENDING', N'DECLINED', N'COMPLETED')
-  )
-);
-GO
-CREATE INDEX idx_cleanup_requests_recipient_created
-  ON dbo.cleanup_requests(recipient_user_id, created_at DESC);
-GO
-CREATE INDEX idx_cleanup_requests_due
-  ON dbo.cleanup_requests(status, expires_at);
-GO
-
-CREATE TABLE dbo.cleanup_request_items (
-  request_id        NVARCHAR(40) NOT NULL,
-  notification_id   NVARCHAR(40) NOT NULL,
-  CONSTRAINT PK_cleanup_request_items PRIMARY KEY (request_id, notification_id),
-  CONSTRAINT FK_cleanup_item_request FOREIGN KEY (request_id)
-    REFERENCES dbo.cleanup_requests(id) ON DELETE CASCADE
-);
-GO
-CREATE INDEX idx_cleanup_request_items_notification
-  ON dbo.cleanup_request_items(notification_id);
 GO
 
 -- ---------------------------------------------------------------------

@@ -193,46 +193,14 @@ const ensureNotificationsTable = async () => {
   `);
 };
 
-/** Bổ sung bảng phiếu dọn dẹp thông báo cho database đã tạo từ schema cũ. */
-const ensureCleanupRequestsTable = async () => {
+/** Bỏ bảng phiếu dọn dẹp của bản cũ — đã thay bằng hạn lưu tự động. */
+const dropCleanupTables = async () => {
   await pool.request().query(`
-    IF OBJECT_ID(N'dbo.cleanup_requests', N'U') IS NULL
-    BEGIN
-      CREATE TABLE dbo.cleanup_requests (
-        id NVARCHAR(40) NOT NULL CONSTRAINT PK_cleanup_requests PRIMARY KEY,
-        recipient_user_id NVARCHAR(20) NOT NULL,
-        notification_code NVARCHAR(30) NOT NULL,
-        item_count INT NOT NULL,
-        status NVARCHAR(20) NOT NULL CONSTRAINT DF_cleanup_status DEFAULT N'PENDING',
-        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_cleanup_created DEFAULT SYSDATETIME(),
-        expires_at DATETIME2(0) NOT NULL,
-        resolved_at DATETIME2(0) NULL,
-        CONSTRAINT FK_cleanup_requests_recipient FOREIGN KEY (recipient_user_id)
-          REFERENCES dbo.accounts(user_id) ON DELETE CASCADE,
-        CONSTRAINT CK_cleanup_status CHECK (
-          status IN (N'PENDING', N'DECLINED', N'COMPLETED')
-        )
-      );
-    END;
-
-    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.cleanup_requests') AND name = N'idx_cleanup_requests_recipient_created')
-      CREATE INDEX idx_cleanup_requests_recipient_created ON dbo.cleanup_requests(recipient_user_id, created_at DESC);
-    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.cleanup_requests') AND name = N'idx_cleanup_requests_due')
-      CREATE INDEX idx_cleanup_requests_due ON dbo.cleanup_requests(status, expires_at);
-
-    IF OBJECT_ID(N'dbo.cleanup_request_items', N'U') IS NULL
-    BEGIN
-      CREATE TABLE dbo.cleanup_request_items (
-        request_id NVARCHAR(40) NOT NULL,
-        notification_id NVARCHAR(40) NOT NULL,
-        CONSTRAINT PK_cleanup_request_items PRIMARY KEY (request_id, notification_id),
-        CONSTRAINT FK_cleanup_item_request FOREIGN KEY (request_id)
-          REFERENCES dbo.cleanup_requests(id) ON DELETE CASCADE
-      );
-    END;
-
-    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.cleanup_request_items') AND name = N'idx_cleanup_request_items_notification')
-      CREATE INDEX idx_cleanup_request_items_notification ON dbo.cleanup_request_items(notification_id);
+    IF OBJECT_ID(N'dbo.cleanup_request_items', N'U') IS NOT NULL
+      DROP TABLE dbo.cleanup_request_items;
+    IF OBJECT_ID(N'dbo.cleanup_requests', N'U') IS NOT NULL
+      DROP TABLE dbo.cleanup_requests;
+    DELETE FROM dbo.notifications WHERE type = N'CLEANUP';
   `);
 };
 
@@ -473,7 +441,7 @@ await ensureCitizenIdColumn();
 await ensureStaffBranchAssignments();
 await ensureStaffAppActivity();
 await ensureNotificationsTable();
-await ensureCleanupRequestsTable();
+await dropCleanupTables();
 await ensurePurchaseDraftsTable();
 await ensureExpiryDisposalTables();
 await ensureManagerPricingIsAdminGranted();
@@ -486,8 +454,7 @@ console.log(
   `  ${await count('products')} sản phẩm · ${await count('inventory')} dòng tồn kho · ` +
     `${await count('orders')} đơn hàng · ${await count('stock_transfers')} phiếu kho · ` +
   `${await count('staff')} nhân viên · ${await count('accounts')} tài khoản · ` +
-    `${await count('notifications')} thông báo · ` +
-    `${await count('cleanup_requests')} phiếu dọn dẹp`
+    `${await count('notifications')} thông báo`
 );
 console.log(reset || !hasSchema ? '  Đã tạo lại từ seed gốc.' : '  Sẵn sàng dùng.');
 console.log('');

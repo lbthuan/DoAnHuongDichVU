@@ -75,13 +75,15 @@ Bảng: `branches`, `products`, `inventory`, `orders`, `order_items`,
 `notifications` lưu thông báo theo tài khoản nhận; `recipient_user_id` liên kết
 `accounts.user_id`, trạng thái đọc dùng `is_read`/`read_at`, còn `target_path` và
 `entity_type`/`entity_id` dành cho điều hướng tới nghiệp vụ liên quan.
-`cleanup_requests` + `cleanup_request_items` giữ phiếu dọn dẹp thông báo cũ:
-mỗi tuần một phiếu chờ người dùng từ chối trong 7 ngày, không từ chối thì tự
-xoá các thông báo **đã đọc** đã chụp trong phiếu (thông báo chưa đọc không bị
-xoá); dòng của phiếu bị từ chối ở lại làm danh sách miễn dọn dẹp. Chỉ mục
-phục vụ truy vấn thông báo mới nhất/chưa đọc; `idempotency_key` có thể dùng để
-chặn tạo trùng cho cùng một tài khoản. Chạy `npm run db:init` để tạo bảng này
-trên database đang dùng mà không reset dữ liệu.
+`notifications` có hạn lưu tự động theo loại, tính từ lúc **đã đọc**
+(`read_at`): chuyển kho và cảnh báo hạn dùng 30 ngày, đổi quyền nhân viên 90
+ngày, huỷ hàng hết hạn 180 ngày. Job trong service `identity` chạy mỗi giờ xoá
+các dòng quá hạn; thông báo **chưa đọc** không bao giờ bị xoá tự động. Người
+dùng cũng xoá ngay được mọi thông báo đã đọc bằng `DELETE /api/notifications/read`
+(nút thùng rác ở màn hình Thông báo). Đổi hạn lưu bằng `NOTIFICATION_RETENTION_DAYS`,
+`NOTIFICATION_RETENTION_DAYS_PERMISSION`, `NOTIFICATION_RETENTION_DAYS_DISPOSAL`
+trong `backend/.env`. Chỉ mục phục vụ truy vấn thông báo mới nhất/chưa đọc;
+`idempotency_key` dùng để chặn tạo trùng cho cùng một tài khoản.
 View `inventory_detail` gộp tồn kho + sản phẩm + cờ `is_low_stock`.
 
 Admin có thể gán một nhân viên vào nhiều chi nhánh; chi nhánh chính vẫn được lưu

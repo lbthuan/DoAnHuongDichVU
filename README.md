@@ -139,9 +139,9 @@ Chạy **giả lập Android**: dùng `http://10.0.2.2:4000`.
 | `TOKEN_TTL_HOURS` | `12` | Thời hạn token đăng nhập |
 | `CORS_ORIGIN` | trống | Trống = cho phép mọi origin (chỉ nên dùng khi dev) |
 | `EXPIRY_ALERT_DAYS` | `30` | Số ngày trước hạn để cảnh báo hàng cận hạn |
-| `CLEANUP_RETENTION_DAYS` | `7` | Thông báo đã đọc cũ hơn bao nhiêu ngày thì vào phiếu dọn |
-| `CLEANUP_GRACE_DAYS` | `7` | Thời gian chờ trước khi xoá thông báo trong phiếu dọn |
-| `CLEANUP_WEEKLY_DAYS` | `7` | Chu kỳ tạo phiếu dọn |
+| `NOTIFICATION_RETENTION_DAYS` | `30` | Số ngày giữ thông báo **đã đọc** loại chuyển kho / cảnh báo hạn dùng |
+| `NOTIFICATION_RETENTION_DAYS_PERMISSION` | `90` | Số ngày giữ thông báo đã đọc loại đổi quyền nhân viên |
+| `NOTIFICATION_RETENTION_DAYS_DISPOSAL` | `180` | Số ngày giữ thông báo đã đọc loại huỷ hàng hết hạn |
 
 ### `frontend/.env.local`
 

@@ -1,5 +1,6 @@
 import { badRequest, notFound } from '../utils/errors.mjs';
 import {
+  deleteReadNotifications,
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
@@ -24,4 +25,12 @@ export const markRead = async (db, auth, notificationId) => {
 export const markAllRead = async (db, auth) => {
   const result = await markAllNotificationsRead(db, auth.id);
   return { data: { updated: result.changes }, message: 'Đã đánh dấu tất cả là đã đọc.' };
+};
+
+export const deleteRead = async (db, auth) => {
+  const removed = await deleteReadNotifications(db, auth.id);
+  return {
+    data: { removed },
+    message: removed > 0 ? `Đã xoá ${removed} thông báo đã đọc.` : 'Không có thông báo đã đọc để xoá.',
+  };
 };

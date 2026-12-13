@@ -7,7 +7,6 @@ import { registerStaffRoutes } from './staff.routes.mjs';
 import { registerTransferRoutes } from './transfers.routes.mjs';
 import { registerNotificationRoutes } from './notifications.routes.mjs';
 import { registerPurchaseDraftRoutes } from './purchaseDrafts.routes.mjs';
-import { registerCleanupRoutes } from './cleanup.routes.mjs';
 
 /**
  * Kiến trúc SOA: mỗi microservice chỉ đăng ký nhóm route của mình.
@@ -21,12 +20,7 @@ import { registerCleanupRoutes } from './cleanup.routes.mjs';
  * Cổng đọc từ src/config.mjs; API Gateway (gateway/server.mjs) định tuyến tới đây.
  */
 export const SERVICE_ROUTE_GROUPS = {
-  identity: [
-    registerAuthRoutes,
-    registerStaffRoutes,
-    registerNotificationRoutes,
-    registerCleanupRoutes,
-  ],
+  identity: [registerAuthRoutes, registerStaffRoutes, registerNotificationRoutes],
   catalog: [registerCatalogRoutes],
   inventory: [registerInventoryRoutes, registerTransferRoutes, registerPurchaseDraftRoutes],
   order: [registerOrderRoutes],
@@ -84,6 +78,5 @@ export const ENDPOINTS = [
   'GET    /api/notifications',
   'PATCH  /api/notifications/:id/read',
   'PATCH  /api/notifications/read-all',
-  'GET    /api/cleanup-requests/pending',
-  'PATCH  /api/cleanup-requests/:id/decline',
+  'DELETE /api/notifications/read',
 ];

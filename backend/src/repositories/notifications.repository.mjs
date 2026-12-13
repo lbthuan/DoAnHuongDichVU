@@ -100,6 +100,37 @@ export const markAllNotificationsRead = async (db, userId) =>
      WHERE recipient_user_id = ? AND is_read = 0`,
     userId
   );
+
+/** Nút "Xoá thông báo đã đọc": xoá ngay mọi thông báo đã đọc của một tài khoản. */
+export const deleteReadNotifications = async (db, userId) =>
+  (
+    await db.run(
+      'DELETE FROM dbo.notifications WHERE recipient_user_id = ? AND is_read = 1',
+      userId
+    )
+  ).changes;
+
+/**
+ * Xoá thông báo đã đọc quá hạn lưu. `retention` là map `{ LOẠI: số ngày }`;
+ * loại không có trong map không bị xoá. Chỉ xoá tối đa `batchSize` dòng mỗi lượt.
+ */
+export const purgeReadNotifications = async (db, retention, batchSize) => {
+  const entries = Object.entries(retention);
+  if (entries.length === 0) return 0;
+
+  const conditions = entries
+    .map(() => '(type = ? AND read_at < DATEADD(DAY, -?, SYSDATETIME()))')
+    .join(' OR ');
+  const values = entries.flatMap(([type, days]) => [type, days]);
+
+  const result = await db.run(
+    `DELETE TOP (?) FROM dbo.notifications
+     WHERE is_read = 1 AND read_at IS NOT NULL AND (${conditions})`,
+    batchSize,
+    ...values
+  );
+  return result.changes;
+};
 /** Fan-out một sự kiện tới nhân viên đang hoạt động thuộc các chi nhánh liên quan. */
 export const notifyBranchMembers = async (db, branchIds, notification) => {
   const scopedBranchIds = [...new Set(branchIds.filter(Boolean))];

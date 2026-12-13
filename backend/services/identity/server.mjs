@@ -1,29 +1,26 @@
 /**
  * Identity Service — cổng 5001 (đặc tả 2.2).
- * Đăng nhập, hồ sơ, chi nhánh, nhân viên + phân quyền, thông báo và phiếu dọn dẹp thông báo.
+ * Đăng nhập, hồ sơ, chi nhánh, nhân viên + phân quyền và thông báo.
  */
 import { config } from '../../src/config.mjs';
 import { registerServiceRoutes } from '../../src/routes/index.mjs';
 import { startService } from '../../src/runtime.mjs';
-import { runCleanupCycle } from '../../src/services/cleanup.service.mjs';
+import { purgeExpiredNotifications } from '../../src/services/notificationRetention.service.mjs';
 
 await startService({
   name: 'identity',
   port: config.servicePorts.identity,
   registerRoutes: (router) => registerServiceRoutes(router, 'identity'),
-  // Quét mỗi giờ: phiếu dọn dẹp quá hạn tự xoá, phiếu mới tối đa 1 tuần/lần.
+  // Mỗi giờ xoá thông báo đã đọc quá hạn lưu (30/30/90/180 ngày theo loại).
   onStart: (db) => {
     const run = async () => {
       try {
-        const result = await runCleanupCycle(db);
-        if (result.removedNotifications > 0 || result.createdRequests > 0) {
-          console.log(
-            `   ↳ dọn dẹp thông báo: xoá ${result.removedNotifications} thông báo cũ, ` +
-              `tạo ${result.createdRequests} phiếu dọn dẹp`
-          );
+        const { removed } = await purgeExpiredNotifications(db);
+        if (removed > 0) {
+          console.log(`   ↳ dọn dẹp thông báo: xoá ${removed} thông báo đã đọc quá hạn lưu`);
         }
       } catch (error) {
-        console.error('[identity] Không chạy được dọn dẹp thông báo:', error.message);
+        console.error('[identity] Không dọn dẹp được thông báo:', error.message);
       }
     };
     void run();

@@ -43,4 +43,14 @@ export const notificationService = {
       method: 'PATCH',
     });
   },
+
+  async deleteRead(): Promise<number> {
+    if (USE_MOCK) return 0;
+    const { data } = await requestJson<{ removed: number }>(
+      SERVICE_URLS.NOTIFICATIONS,
+      '/api/notifications/read',
+      { method: 'DELETE' }
+    );
+    return data.removed;
+  },
 };
