@@ -28,6 +28,7 @@ import {
 import { deleteDraftsByCode } from '../repositories/purchaseDrafts.repository.mjs';
 import { newId } from '../utils/ids.mjs';
 import { addInventoryLot, adjustReceiptLot } from '../repositories/expiredDisposals.repository.mjs';
+import { notifyBranchMembers } from '../repositories/notifications.repository.mjs';
 
 const asText = (value) => (typeof value === 'string' ? value.trim() : '');
 const asInt = (value) => {
@@ -56,10 +57,38 @@ export const setPrice = async (db, auth, sku, body) => {
   if (!Number.isFinite(price) || price < 0) {
     throw badRequest('Giá bán không hợp lệ.', { price: 'Phải là số >= 0' });
   }
-  if (!(await findProduct(db, sku))) throw notFound(`Không tìm thấy sản phẩm có mã ${sku}.`);
+  const product = await findProduct(db, sku);
+  if (!product) throw notFound(`Không tìm thấy sản phẩm có mã ${sku}.`);
 
   const rounded = Math.round(price);
+  const oldPrice = Number(product.price ?? 0);
   await updateProductPrice(db, sku, rounded);
+
+  // Giá bán dùng chung cho mọi chi nhánh nên thông báo cho nhân viên tất cả
+  // chi nhánh và Admin. Giá không đổi thì không tạo thông báo.
+  if (rounded !== oldPrice) {
+    const asMoney = (value) => `${Math.round(value).toLocaleString('vi-VN')}đ`;
+    // Lỗi gửi thông báo không được làm hỏng nghiệp vụ đổi giá.
+    try {
+      const branches = await listBranches(db);
+      await notifyBranchMembers(
+        db,
+        branches.map((branch) => branch.id),
+        {
+          type: 'PRICE_UPDATE',
+          title: 'Giá bán đã cập nhật',
+          message: `${product.name} (${sku}): ${asMoney(oldPrice)} → ${asMoney(rounded)}. Áp dụng toàn bộ chi nhánh.`,
+          targetPath: '/price-adjust',
+          entityType: 'PRODUCT',
+          entityId: sku,
+          eventKey: `price:${rounded}:${Date.now()}`,
+        }
+      );
+    } catch (error) {
+      console.warn('[catalog] Không gửi được thông báo đổi giá:', error.message);
+    }
+  }
+
   return {
     data: { sku, price: rounded },
     message: `Đã đồng bộ giá bán mới cho ${sku}`,
