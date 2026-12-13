@@ -193,7 +193,7 @@ export default function NotificationsScreen() {
               >
                 <View style={[styles.iconWrap, !item.isRead && styles.unreadIconWrap]}>
                   <Ionicons
-                    name={item.type === 'INVENTORY' ? 'cube-outline' : item.type === 'ORDER' ? 'receipt-outline' : item.type === 'STOCK_TRANSFER' ? 'swap-horizontal-outline' : item.type === 'EXPIRY' ? 'alert-circle-outline' : item.type === 'PRICE_UPDATE' ? 'pricetag-outline' : item.type === 'STAFF_PERMISSION' ? 'shield-checkmark-outline' : 'notifications-outline'}
+                    name={item.type === 'INVENTORY' ? 'cube-outline' : item.type === 'ORDER' ? 'receipt-outline' : item.type === 'STOCK_TRANSFER' ? 'swap-horizontal-outline' : item.type === 'EXPIRY' ? 'alert-circle-outline' : item.type === 'PRICE_UPDATE' ? 'pricetag-outline' : item.type === 'STOCK_IMPORT' ? 'download-outline' : item.type === 'STAFF_PERMISSION' ? 'shield-checkmark-outline' : 'notifications-outline'}
                     size={20}
                     color={Colors.primary}
                   />

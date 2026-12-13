@@ -905,10 +905,10 @@ Các endpoint yêu cầu đăng nhập; dữ liệu luôn được giới hạn 
 | DELETE | `/api/notifications` | Xoá đúng các thông báo được chọn; body `{ "ids": [...] }` (1–100 mã, chỉ thông báo của tài khoản); trả `{ "data": { "removed": n } }`. |
 
 Backend tự xoá thông báo **đã đọc** khi quá hạn lưu, tính từ `read_at`:
-chuyển kho (`STOCK_TRANSFER`), cảnh báo hạn dùng (`EXPIRY`) và cập nhật giá bán
-(`PRICE_UPDATE`) 30 ngày, đổi quyền nhân viên (`STAFF_PERMISSION`) 90 ngày, huỷ
-hàng hết hạn (`EXPIRED_DISPOSAL`) 180 ngày. Job chạy mỗi giờ trong service `identity`. Thông báo **chưa đọc**
+chuyển kho (`STOCK_TRANSFER`), phiếu nhập kho (`STOCK_IMPORT`), cảnh báo hạn
+dùng (`EXPIRY`) và cập nhật giá bán (`PRICE_UPDATE`) 30 ngày, đổi quyền nhân
+viên (`STAFF_PERMISSION`) 90 ngày, huỷ hàng hết hạn (`EXPIRED_DISPOSAL`) 180 ngày. Job chạy mỗi giờ trong service `identity`. Thông báo **chưa đọc**
 không bao giờ bị xoá tự động. Không có phiếu dọn dẹp, không gửi thông báo hỏi
 và không có thao tác từ chối.
 
-Response `GET` có dạng `{ "data": { "items": [], "unreadCount": 0 } }`. Mỗi item có `id`, `type`, `title`, `message`, `isRead`, `createdAt` và các trường điều hướng tùy chọn `targetPath`, `entityType`, `entityId`. Phiếu chuyển kho tạo thông báo cho nhân viên đang hoạt động thuộc cả chi nhánh gửi và nhận khi phiếu được tạo, nhận hàng, báo thiếu hoặc huỷ; các thông báo này mở tab Phiếu kho. Mọi thông báo gửi tới tài khoản nhân viên đều có bản sao gửi tới Admin hệ thống. Khi giá bán trong danh mục được đổi, mọi tài khoản nhân viên đang hoạt động và Admin nhận thông báo `PRICE_UPDATE` nêu tên sản phẩm, giá cũ và giá mới. Khi quyền hoặc vai trò nhân viên được đổi, nhân viên nhận thông báo liệt kê quyền thay đổi và các chi nhánh áp dụng; Admin nhận bản sao có nêu tên nhân viên liên quan. Việc đọc thông báo được theo dõi riêng trên từng tài khoản.
+Response `GET` có dạng `{ "data": { "items": [], "unreadCount": 0 } }`. Mỗi item có `id`, `type`, `title`, `message`, `isRead`, `createdAt` và các trường điều hướng tùy chọn `targetPath`, `entityType`, `entityId`. Phiếu chuyển kho tạo thông báo cho nhân viên đang hoạt động thuộc cả chi nhánh gửi và nhận khi phiếu được tạo, nhận hàng, báo thiếu hoặc huỷ; các thông báo này mở tab Phiếu kho. Mọi thông báo gửi tới tài khoản nhân viên đều có bản sao gửi tới Admin hệ thống. Khi lưu phiếu nhập kho, nhân viên đang hoạt động ở chi nhánh nhận hàng và Admin nhận thông báo `STOCK_IMPORT` nêu mã phiếu, số đơn vị và số mặt hàng; thông báo mở màn Lịch sử nhập hàng. Khi giá bán trong danh mục được đổi, mọi tài khoản nhân viên đang hoạt động và Admin nhận thông báo `PRICE_UPDATE` nêu tên sản phẩm, giá cũ và giá mới. Khi quyền hoặc vai trò nhân viên được đổi, nhân viên nhận thông báo liệt kê quyền thay đổi và các chi nhánh áp dụng; Admin nhận bản sao có nêu tên nhân viên liên quan. Việc đọc thông báo được theo dõi riêng trên từng tài khoản.

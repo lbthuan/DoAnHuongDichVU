@@ -72,6 +72,7 @@ export const config = {
     EXPIRY: positiveDays(rawNotificationRetentionDays, 30),
     STAFF_PERMISSION: positiveDays(rawPermissionRetentionDays, 90),
     PRICE_UPDATE: positiveDays(rawNotificationRetentionDays, 30),
+    STOCK_IMPORT: positiveDays(rawNotificationRetentionDays, 30),
     EXPIRED_DISPOSAL: positiveDays(rawDisposalRetentionDays, 180),
   },
   /** Kiến trúc SOA: API Gateway mở cổng 5000 theo đặc tả — app Expo gọi vào cổng này. */

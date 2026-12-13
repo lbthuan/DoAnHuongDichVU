@@ -99,8 +99,8 @@ export const setPrice = async (db, auth, sku, body) => {
  * Phiếu nhập từ nhà cung cấp: tạo sản phẩm mới (nếu có), cộng tồn kho và lưu
  * phiếu IMPORT ở trạng thái RECEIVED — tất cả trong một transaction.
  */
-export const purchaseReceipt = async (db, auth, body) =>
-  withTransaction(async (tx) => {
+export const purchaseReceipt = async (db, auth, body) => {
+  const created = await withTransaction(async (tx) => {
     const code = asText(body.code);
     if (!code) throw badRequest('Thiếu mã phiếu nhập.', { code: 'Bắt buộc' });
     if (await transferCodeExists(tx, code)) {
@@ -291,10 +291,38 @@ export const purchaseReceipt = async (db, auth, body) =>
       ? note
       : { ...note, items: note.items.map(({ importPrice, ...item }) => item) };
     return {
-      data: { receiptId: newId('pr'), code, note: receiptNote },
-      message: `Đã lưu phiếu nhập ${code} và cập nhật tồn kho`,
+      receipt: {
+        data: { receiptId: newId('pr'), code, note: receiptNote },
+        message: `Đã lưu phiếu nhập ${code} và cập nhật tồn kho`,
+      },
+      notify: {
+        branchId,
+        branchName: branches.find((branch) => branch.id === branchId)?.name ?? 'chi nhánh',
+        code,
+        lineCount: lines.length,
+        totalQuantity: lines.reduce((sum, line) => sum + line.quantity, 0),
+        noteId: note.id,
+      },
     };
   });
+
+  // Thông báo sau khi transaction đã commit: nhân viên chi nhánh nhận hàng và Admin.
+  try {
+    await notifyBranchMembers(db, [created.notify.branchId], {
+      type: 'STOCK_IMPORT',
+      title: 'Phiếu nhập kho mới',
+      message: `${created.notify.code}: nhập ${created.notify.totalQuantity} đơn vị (${created.notify.lineCount} mặt hàng) về ${created.notify.branchName}.`,
+      targetPath: '/purchase-history',
+      entityType: 'STOCK_TRANSFER',
+      entityId: created.notify.noteId,
+      eventKey: created.notify.noteId,
+    });
+  } catch (error) {
+    console.warn('[inventory] Không gửi được thông báo nhập kho:', error.message);
+  }
+
+  return created.receipt;
+};
 
 /**
  * Sửa phiếu nhập đã lưu (nhập sai số lượng/giá): giữ nguyên danh sách mặt

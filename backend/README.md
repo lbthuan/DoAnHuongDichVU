@@ -76,8 +76,9 @@ Bảng: `branches`, `products`, `inventory`, `orders`, `order_items`,
 `accounts.user_id`, trạng thái đọc dùng `is_read`/`read_at`, còn `target_path` và
 `entity_type`/`entity_id` dành cho điều hướng tới nghiệp vụ liên quan.
 `notifications` có hạn lưu tự động theo loại, tính từ lúc **đã đọc**
-(`read_at`): chuyển kho, cảnh báo hạn dùng và cập nhật giá bán 30 ngày, đổi quyền
-nhân viên 90 ngày, huỷ hàng hết hạn 180 ngày. Mỗi lần đổi giá bán trong danh mục,
+(`read_at`): chuyển kho, phiếu nhập kho, cảnh báo hạn dùng và cập nhật giá bán
+30 ngày, đổi quyền nhân viên 90 ngày, huỷ hàng hết hạn 180 ngày. Lưu phiếu nhập
+kho sinh thông báo `STOCK_IMPORT` cho nhân viên chi nhánh nhận hàng và Admin. Mỗi lần đổi giá bán trong danh mục,
 mọi nhân viên đang hoạt động và Admin nhận thông báo `PRICE_UPDATE` (giá cũ → giá mới). Job trong service `identity` chạy mỗi giờ xoá
 các dòng quá hạn; thông báo **chưa đọc** không bao giờ bị xoá tự động. Người
 dùng tự chọn thông báo để xoá: nút thùng rác ở màn hình Thông báo mở chế độ
