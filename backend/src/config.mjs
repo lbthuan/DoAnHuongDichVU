@@ -77,6 +77,12 @@ export const config = {
   },
   /** Kiến trúc SOA: API Gateway mở cổng 5000 theo đặc tả — app Expo gọi vào cổng này. */
   gatewayPort: positivePort(env('GATEWAY_PORT', ''), 5000),
+  /** RabbitMQ cho giao tiếp bất đồng bộ (order.completed -> Loyalty / Integration). */
+  rabbitmqUrl: env('RABBITMQ_URL', 'amqp://127.0.0.1:5672'),
+  /** Khoá xác thực gọi nội bộ giữa các microservice (127.0.0.1 / Docker network). */
+  internalServiceKey: env('INTERNAL_SERVICE_KEY', 'soa-internal-dev-key-2026'),
+  /** Timeout mặc định khi gọi HTTP liên service (5000ms theo đặc tả). */
+  internalTimeoutMs: positivePort(env('INTERNAL_TIMEOUT_MS', ''), 5000),
   /** Cổng riêng của từng microservice — chỉ bind 127.0.0.1 (nội bộ). */
   servicePorts: {
     identity: positivePort(env('IDENTITY_PORT', ''), 5001),

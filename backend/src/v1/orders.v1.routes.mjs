@@ -1,0 +1,68 @@
+/**
+ * Order Service v1 Routes (Port 5004 — Đặc tả mục 2.5):
+ *   1. POST /api/v1/orders/preview
+ *   2. POST /api/v1/orders
+ *   3. GET  /api/v1/orders
+ *   4. GET  /api/v1/orders/:orderId
+ *   5. POST /api/v1/orders/:orderId/cancel
+ *   6. GET  /api/v1/orders/:orderId/receipt
+ */
+import { readJsonBody } from '../http/respond.mjs';
+import { requireIdempotencyKey } from './idempotency.mjs';
+import * as ordersV1Service from './orders.v1.service.mjs';
+
+const ORDERS_PERM = { permission: 'orders' };
+
+export const registerOrderV1Routes = (router) => {
+  router.post(
+    '/api/v1/orders/preview',
+    async ({ req }) => ordersV1Service.previewOrder(req, await readJsonBody(req)),
+    ORDERS_PERM
+  );
+
+  router.post(
+    '/api/v1/orders',
+    async ({ db, req, auth, query }) =>
+      ordersV1Service.createOrder(
+        db,
+        req,
+        auth,
+        requireIdempotencyKey(req),
+        await readJsonBody(req),
+        query
+      ),
+    ORDERS_PERM
+  );
+
+  router.get(
+    '/api/v1/orders',
+    ({ db, req, auth, query }) => ordersV1Service.listOrdersV1(db, req, auth, query),
+    ORDERS_PERM
+  );
+
+  router.get(
+    '/api/v1/orders/:orderId',
+    ({ db, auth, params }) => ordersV1Service.getOrderDetailV1(db, auth, params.orderId),
+    ORDERS_PERM
+  );
+
+  router.post(
+    '/api/v1/orders/:orderId/cancel',
+    async ({ db, req, auth, params }) =>
+      ordersV1Service.cancelOrderV1(
+        db,
+        req,
+        auth,
+        params.orderId,
+        requireIdempotencyKey(req),
+        await readJsonBody(req)
+      ),
+    ORDERS_PERM
+  );
+
+  router.get(
+    '/api/v1/orders/:orderId/receipt',
+    ({ db, auth, params }) => ordersV1Service.getOrderReceiptV1(db, auth, params.orderId),
+    ORDERS_PERM
+  );
+};

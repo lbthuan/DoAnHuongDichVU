@@ -1,0 +1,626 @@
+/**
+ * Nghiệp vụ Order Service v1 (Port 5004 — Đặc tả mục 2.5):
+ *   1. POST /api/v1/orders/preview         (FR-OD-01: xem trước đơn, lấy giá chuẩn từ Catalog, tính voucher & điểm)
+ *   2. POST /api/v1/orders                 (FR-OD-02, FR-OD-06, UC-10: tạo đơn Idempotent, trừ kho qua API nội bộ Inventory, phát event order.completed qua RabbitMQ)
+ *   3. GET  /api/v1/orders                 (FR-OD-07, UC-19: lịch sử đơn phân trang, lọc ngày <= 31 ngày, trạng thái, thu ngân)
+ *   4. GET  /api/v1/orders/:orderId        (FR-OD-03: chi tiết đơn)
+ *   5. POST /api/v1/orders/:orderId/cancel (FR-OD-04, UC-05b: hủy đơn kèm hoàn kho qua API nội bộ Inventory)
+ *   6. GET  /api/v1/orders/:orderId/receipt(FR-OD-05: xuất dữ liệu hóa đơn in tại quầy POS)
+ *
+ * Giữ nguyên 100% các file orders.service.mjs / orders.routes.mjs cũ của Mobile App.
+ */
+import crypto from 'node:crypto';
+import { withTransaction } from '../db/connection.mjs';
+import { canAccessBranch, isSystemAdmin } from '../middleware/auth.mjs';
+import { findBranch } from '../repositories/catalog.repository.mjs';
+import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
+import { newId } from '../utils/ids.mjs';
+import { callInternalService } from './httpClient.mjs';
+import { executeIdempotent } from './idempotency.mjs';
+import { publishOrderCompletedEvent } from './rabbitmq.mjs';
+
+const asText = (v) => (typeof v === 'string' ? v.trim() : '');
+const asInt = (v, fallback = 0) => {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) ? n : fallback;
+};
+const clampPage = (v) => Math.max(asInt(v, 1), 1);
+const clampSize = (v, fallback = 20) => Math.min(Math.max(asInt(v, fallback), 1), 100);
+const PAYMENT_METHODS = new Set(['CASH', 'CARD', 'TRANSFER', 'QR']);
+const MAX_RANGE_MS = 31 * 24 * 60 * 60 * 1000;
+
+const buildOrderCode = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const rand = Math.random().toString(36).toUpperCase().slice(2, 6);
+  return `ORD-${y}${m}${d}-${rand}`;
+};
+
+const normalizeCartItems = (rawItems) => {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw badRequest('Giỏ hàng phải có ít nhất 1 sản phẩm.', { items: 'Bắt buộc' });
+  }
+  const merged = new Map();
+  for (const entry of rawItems) {
+    const productId = asText(entry?.productId || entry?.sku);
+    const quantity = asInt(entry?.quantity, 0);
+    if (!productId) {
+      throw badRequest('Mỗi sản phẩm trong giỏ phải có productId.', { items: 'Thiếu productId' });
+    }
+    if (quantity <= 0) {
+      throw badRequest(`Số lượng sản phẩm ${productId} phải lớn hơn 0.`, {
+        items: 'Số lượng phải > 0',
+      });
+    }
+    merged.set(productId, (merged.get(productId) ?? 0) + quantity);
+  }
+  return [...merged.entries()].map(([productId, quantity]) => ({ productId, quantity }));
+};
+
+/** Lấy giá bán chuẩn trực tiếp từ Catalog Service (BR-OD-02). */
+const resolvePricedItems = async (cartItems, traceId) => {
+  const catalogProducts = await callInternalService({
+    service: 'catalog',
+    method: 'POST',
+    path: '/internal/products/batch',
+    body: { productIds: cartItems.map((i) => i.productId) },
+    caller: 'order-service',
+    traceId,
+  });
+
+  const byKey = new Map();
+  for (const prod of catalogProducts ?? []) {
+    byKey.set(prod.sku, prod);
+    if (prod.barcode) byKey.set(prod.barcode, prod);
+  }
+
+  return cartItems.map((item) => {
+    const product = byKey.get(item.productId);
+    if (!product) {
+      throw badRequest(`Sản phẩm "${item.productId}" không tồn tại trong danh mục.`);
+    }
+    if (product.status && product.status !== 'ACTIVE') {
+      throw new AppError(
+        409,
+        'PRODUCT_INACTIVE',
+        `Sản phẩm "${product.name}" đã ngừng kinh doanh.`
+      );
+    }
+    const lineTotal = product.sellingPrice * item.quantity;
+    return {
+      productId: product.sku,
+      sku: product.sku,
+      barcode: product.barcode ?? product.sku,
+      name: product.name,
+      unit: product.unit,
+      quantity: item.quantity,
+      price: product.sellingPrice,
+      lineTotal,
+    };
+  });
+};
+
+const resolveCashierAndStore = (req, auth, queryStoreId = '') => {
+  const cashierId = asText(req.headers['x-user-id']) || auth.id;
+  const headerStoreId = asText(req.headers['x-store-id']);
+  let storeId = headerStoreId || auth.branchId || asText(queryStoreId);
+
+  if (!isSystemAdmin(auth)) {
+    storeId = auth.branchId || headerStoreId;
+    if (storeId && !canAccessBranch(auth, storeId)) {
+      throw forbidden('Bạn không có quyền thao tác đơn hàng ở chi nhánh khác.');
+    }
+  }
+
+  if (!cashierId || !storeId) {
+    throw badRequest(
+      'Thiếu thông tin thu ngân (X-User-Id) hoặc chi nhánh bán hàng (X-Store-Id / storeId).',
+      { storeId: 'Bắt buộc chọn chi nhánh khi bán hàng' }
+    );
+  }
+
+  return { cashierId, storeId };
+};
+
+const mapOrderV1 = (row, items) => {
+  const subtotal = row.subtotal ?? items.reduce((sum, i) => sum + i.total, 0);
+  const discountAmount = row.discount_amount ?? 0;
+  return {
+    orderId: row.id,
+    code: row.code,
+    storeId: row.branch_id,
+    cashierId: row.cashier_id,
+    cashierName: row.cashier_name,
+    customerId: row.customer_id ?? null,
+    customerName: row.customer_name ?? null,
+    customerPhone: row.customer_phone ?? null,
+    voucherCode: row.voucher_code ?? null,
+    paymentMethod: row.payment_method ?? 'CASH',
+    status: row.status,
+    subtotal,
+    discountAmount,
+    totalAmount: row.total_amount,
+    pointsEarned: row.points_earned ?? 0,
+    cancelReason: row.cancel_reason ?? null,
+    cancelledAt: row.cancelled_at ?? null,
+    createdAt: row.created_at,
+    items: items.map((item) => ({
+      itemId: item.id,
+      productId: item.sku,
+      sku: item.sku,
+      name: item.name,
+      quantity: item.quantity,
+      price: item.price,
+      lineTotal: item.total,
+    })),
+  };
+};
+
+const loadOrderV1 = async (db, orderIdOrCode) => {
+  const row = await db.get(
+    'SELECT * FROM orders WHERE id = ? OR code = ?',
+    orderIdOrCode,
+    orderIdOrCode
+  );
+  if (!row) return null;
+  const items = await db.all('SELECT * FROM order_items WHERE order_id = ? ORDER BY id', row.id);
+  return mapOrderV1(row, items);
+};
+
+// 1. POST /api/v1/orders/preview
+export const previewOrder = async (req, body) => {
+  const traceId = asText(req.headers['x-trace-id']);
+  const cartItems = normalizeCartItems(body.items);
+  const pricedItems = await resolvePricedItems(cartItems, traceId);
+  const subtotal = pricedItems.reduce((sum, i) => sum + i.lineTotal, 0);
+
+  const voucherCode = asText(body.voucherCode).toUpperCase() || null;
+  const customerId = asText(body.customerId) || null;
+
+  let discountAmount = 0;
+  let pointsPerAmount = 10000;
+  let appliedVoucher = null;
+  let customer = null;
+
+  if (voucherCode || customerId) {
+    const loyaltyCheck = await callInternalService({
+      service: 'loyalty',
+      method: 'POST',
+      path: '/internal/loyalty/vouchers/validate',
+      body: { voucherCode, customerId, subtotal },
+      caller: 'order-service',
+      traceId,
+    });
+    discountAmount = loyaltyCheck?.discountAmount ?? 0;
+    pointsPerAmount = loyaltyCheck?.pointsPerAmount ?? 10000;
+    appliedVoucher = loyaltyCheck?.voucher ?? null;
+    customer = loyaltyCheck?.customer ?? null;
+  }
+
+  const totalAmount = Math.max(0, subtotal - discountAmount);
+  const estimatedPoints = customerId ? Math.floor(totalAmount / pointsPerAmount) : 0;
+
+  return {
+    data: {
+      items: pricedItems,
+      subtotal,
+      discountAmount,
+      totalAmount,
+      estimatedPoints,
+      voucherCode: appliedVoucher?.code ?? voucherCode,
+      appliedVoucher,
+      customer,
+    },
+  };
+};
+
+// 2. POST /api/v1/orders
+export const createOrder = async (db, req, auth, idempotencyKey, body, query = {}) => {
+  const traceId =
+    asText(req.headers['x-trace-id']) || `trc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  const { cashierId, storeId } = resolveCashierAndStore(req, auth, query.storeId);
+
+  return executeIdempotent(
+    db,
+    {
+      key: idempotencyKey,
+      serviceName: 'OrderService',
+      payload: { storeId, cashierId, body },
+    },
+    async () => {
+      const cartItems = normalizeCartItems(body.items);
+      const paymentMethod = asText(body.paymentMethod || 'CASH').toUpperCase();
+      if (!PAYMENT_METHODS.has(paymentMethod)) {
+        throw badRequest('Phương thức thanh toán không hợp lệ (CASH | CARD | TRANSFER | QR).');
+      }
+
+      const voucherCode = asText(body.voucherCode).toUpperCase() || null;
+      const customerId = asText(body.customerId) || null;
+
+      // Bước 1: Lấy giá chuẩn từ Catalog Service (BR-OD-02)
+      const pricedItems = await resolvePricedItems(cartItems, traceId);
+      const subtotal = pricedItems.reduce((sum, i) => sum + i.lineTotal, 0);
+
+      // Bước 2: Kiểm tra voucher & khách hàng qua Loyalty Service
+      let discountAmount = 0;
+      let pointsPerAmount = 10000;
+      let customer = null;
+      if (voucherCode || customerId) {
+        const loyaltyCheck = await callInternalService({
+          service: 'loyalty',
+          method: 'POST',
+          path: '/internal/loyalty/vouchers/validate',
+          body: { voucherCode, customerId, subtotal },
+          caller: 'order-service',
+          traceId,
+        });
+        discountAmount = loyaltyCheck?.discountAmount ?? 0;
+        pointsPerAmount = loyaltyCheck?.pointsPerAmount ?? 10000;
+        customer = loyaltyCheck?.customer ?? null;
+      }
+
+      const totalAmount = Math.max(0, subtotal - discountAmount);
+      const pointsEarned = customer ? Math.floor(totalAmount / pointsPerAmount) : 0;
+      const orderCode = buildOrderCode();
+      const orderId = orderCode; // Định danh dạng ORD-YYYYMMDD-XXXX khớp đặc tả mục 5.1 (NVARCHAR(20) vừa khít 17 ký tự)
+      const createdAt = new Date();
+      const customerName = customer?.fullName || asText(body.customerName) || 'Khách lẻ';
+      const customerPhone = customer?.phone || asText(body.customerPhone) || null;
+
+      // Bước 3 (UC-10 mục 4): Khởi tạo đơn hàng ở trạng thái PENDING trước khi gọi trừ kho
+      await withTransaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO orders
+             (id, code, branch_id, cashier_id, cashier_name, customer_id, customer_name, customer_phone,
+              voucher_code, payment_method, status, subtotal, discount_amount, total_amount, points_earned, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, N'PENDING', ?, ?, ?, ?, ?)`,
+          orderId,
+          orderCode,
+          storeId,
+          cashierId,
+          auth.name,
+          customer?.customerId ?? customerId,
+          customerName,
+          customerPhone,
+          voucherCode,
+          paymentMethod,
+          subtotal,
+          discountAmount,
+          totalAmount,
+          pointsEarned,
+          createdAt
+        );
+
+        for (let idx = 0; idx < pricedItems.length; idx += 1) {
+          const item = pricedItems[idx];
+          await tx.run(
+            `INSERT INTO order_items (id, order_id, sku, name, quantity, price, total)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            newId('oi'),
+            orderId,
+            item.sku,
+            item.name,
+            item.quantity,
+            item.price,
+            item.lineTotal
+          );
+        }
+      });
+
+      // Bước 4 (UC-10 mục 5): Gọi API nội bộ đồng bộ sang Inventory Service để trừ kho
+      try {
+        await callInternalService({
+          service: 'inventory',
+          method: 'POST',
+          path: '/internal/inventories/deduct',
+          body: {
+            storeId,
+            orderId,
+            items: pricedItems.map((i) => ({
+              productId: i.productId,
+              sku: i.sku,
+              quantity: i.quantity,
+            })),
+          },
+          caller: 'order-service',
+          traceId,
+          idempotencyKey: `deduct:${idempotencyKey}`.slice(0, 64),
+        });
+      } catch (err) {
+        // UC-10 5a: Tồn kho không đủ hoặc lỗi trừ kho -> hủy đơn PENDING ngay
+        await db.run(
+          `UPDATE orders
+           SET status = N'CANCELLED', cancel_reason = ?, cancelled_at = ?
+           WHERE id = ?`,
+          err.message?.slice(0, 290) || 'Lỗi trừ kho khi thanh toán',
+          new Date(),
+          orderId
+        );
+        throw err;
+      }
+
+      // Bước 5: Đánh dấu sử dụng voucher (nếu có); nếu voucher vừa bị tranh chấp thì hoàn kho bù trừ
+      if (voucherCode) {
+        try {
+          await callInternalService({
+            service: 'loyalty',
+            method: 'POST',
+            path: '/internal/loyalty/vouchers/use',
+            body: { voucherCode, orderId, customerId: customer?.customerId ?? customerId },
+            caller: 'order-service',
+            traceId,
+          });
+        } catch (voucherErr) {
+          await callInternalService({
+            service: 'inventory',
+            method: 'POST',
+            path: '/internal/inventories/restock',
+            body: {
+              storeId,
+              orderId,
+              items: pricedItems.map((i) => ({ sku: i.sku, quantity: i.quantity })),
+            },
+            caller: 'order-service-compensate',
+            traceId,
+            idempotencyKey: `comp:${idempotencyKey}`.slice(0, 64),
+          }).catch(() => {});
+          await db.run(
+            `UPDATE orders SET status = N'CANCELLED', cancel_reason = ?, cancelled_at = ? WHERE id = ?`,
+            'Voucher không còn khả dụng khi chốt đơn',
+            new Date(),
+            orderId
+          );
+          throw voucherErr;
+        }
+      }
+
+      // Bước 6 (UC-10 mục 6): Chuyển trạng thái đơn hàng sang COMPLETED
+      await db.run("UPDATE orders SET status = N'COMPLETED' WHERE id = ?", orderId);
+
+      // Bước 7 (UC-10 mục 7): Phát sự kiện bất đồng bộ `order.completed` qua RabbitMQ (không chặn đơn hàng nếu broker lỗi)
+      const eventPayload = {
+        eventId: `evt_${crypto.randomUUID()}`,
+        idempotencyKey,
+        traceId,
+        orderId,
+        storeId,
+        cashierId,
+        customerId: customer?.customerId ?? customerId ?? null,
+        totalAmount,
+        items: pricedItems.map((i) => ({
+          sku: i.barcode || i.sku,
+          productId: i.productId,
+          quantity: i.quantity,
+          price: i.price,
+        })),
+        completedAt: new Date().toISOString(),
+      };
+      publishOrderCompletedEvent(eventPayload).catch((err) => {
+        console.error(`[order] Lỗi phát sự kiện order.completed (${orderId}): ${err.message}`);
+      });
+
+      const saved = await loadOrderV1(db, orderId);
+      return {
+        status: 201,
+        data: saved,
+      };
+    }
+  );
+};
+
+// 3. GET /api/v1/orders
+export const listOrdersV1 = async (db, req, auth, query) => {
+  const page = clampPage(query.page);
+  const size = clampSize(query.size, 20);
+  const requestedStore = asText(query.storeId);
+  const headerStore = asText(req.headers['x-store-id']);
+
+  let storeId = null;
+  if (!isSystemAdmin(auth)) {
+    if (requestedStore && !canAccessBranch(auth, requestedStore)) {
+      throw forbidden('Bạn chỉ được phép xem đơn hàng của chi nhánh mình.');
+    }
+    storeId = requestedStore || headerStore || auth.branchId;
+  } else if (requestedStore && requestedStore !== 'ALL') {
+    storeId = requestedStore;
+  }
+
+  const where = [];
+  const params = [];
+  if (storeId) {
+    where.push('branch_id = ?');
+    params.push(storeId);
+  }
+
+  const status = asText(query.status).toUpperCase();
+  if (status && status !== 'ALL') {
+    where.push('status = ?');
+    params.push(status);
+  }
+
+  const cashierId = asText(query.cashierId);
+  if (cashierId) {
+    where.push('cashier_id = ?');
+    params.push(cashierId);
+  }
+
+  const fromDateRaw = asText(query.fromDate);
+  const toDateRaw = asText(query.toDate);
+  let fromDate = null;
+  let toDate = null;
+  if (fromDateRaw) {
+    fromDate = new Date(fromDateRaw);
+    if (Number.isNaN(fromDate.getTime())) throw badRequest('fromDate không hợp lệ.');
+  }
+  if (toDateRaw) {
+    toDate = new Date(toDateRaw.length === 10 ? `${toDateRaw}T23:59:59.999Z` : toDateRaw);
+    if (Number.isNaN(toDate.getTime())) throw badRequest('toDate không hợp lệ.');
+  }
+  if (fromDate && toDate) {
+    if (toDate < fromDate) throw badRequest('toDate phải lớn hơn hoặc bằng fromDate.');
+    if (toDate.getTime() - fromDate.getTime() > MAX_RANGE_MS + 86_400_000) {
+      throw badRequest('Khoảng thời gian tra cứu đơn hàng không được vượt quá 31 ngày.');
+    }
+  }
+  if (fromDate) {
+    where.push('created_at >= ?');
+    params.push(fromDate);
+  }
+  if (toDate) {
+    where.push('created_at <= ?');
+    params.push(toDate);
+  }
+
+  const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const countRow = await db.get(`SELECT COUNT(*) AS total FROM orders ${clause}`, ...params);
+  const total = countRow?.total ?? 0;
+
+  const rows = await db.all(
+    `SELECT * FROM orders ${clause}
+     ORDER BY created_at DESC, id DESC
+     OFFSET ${(page - 1) * size} ROWS FETCH NEXT ${size} ROWS ONLY`,
+    ...params
+  );
+
+  let items = [];
+  if (rows.length > 0) {
+    const ph = rows.map(() => '?').join(', ');
+    items = await db.all(
+      `SELECT * FROM order_items WHERE order_id IN (${ph}) ORDER BY id`,
+      ...rows.map((r) => r.id)
+    );
+  }
+
+  return {
+    data: rows.map((r) =>
+      mapOrderV1(
+        r,
+        items.filter((i) => i.order_id === r.id)
+      )
+    ),
+    meta: { page, size, total },
+  };
+};
+
+// 4. GET /api/v1/orders/:orderId
+export const getOrderDetailV1 = async (db, auth, orderId) => {
+  const order = await loadOrderV1(db, orderId);
+  if (!order) throw notFound('Không tìm thấy đơn hàng.');
+  if (!isSystemAdmin(auth) && !canAccessBranch(auth, order.storeId)) {
+    throw forbidden('Bạn không có quyền xem đơn hàng của chi nhánh khác.');
+  }
+  return { data: order };
+};
+
+// 5. POST /api/v1/orders/:orderId/cancel (UC-05b: gọi API nội bộ Inventory để hoàn kho đồng bộ)
+export const cancelOrderV1 = async (db, req, auth, orderId, idempotencyKey, body) => {
+  const traceId =
+    asText(req.headers['x-trace-id']) || `trc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  const reason = asText(body.reason || body.cancelReason);
+  if (!reason) {
+    throw badRequest('Vui lòng nhập lý do hủy đơn hàng.', { reason: 'Bắt buộc' });
+  }
+
+  return executeIdempotent(
+    db,
+    {
+      key: idempotencyKey,
+      serviceName: 'OrderService',
+      payload: { action: 'cancel', orderId, reason },
+    },
+    async () => {
+      const order = await loadOrderV1(db, orderId);
+      if (!order) throw notFound('Không tìm thấy đơn hàng.');
+      if (!isSystemAdmin(auth) && !canAccessBranch(auth, order.storeId)) {
+        throw forbidden('Bạn không có quyền hủy đơn hàng của chi nhánh khác.');
+      }
+      if (order.status === 'CANCELLED') {
+        throw new AppError(409, 'ORDER_ALREADY_CANCELLED', 'Đơn hàng này đã được hủy trước đó.');
+      }
+
+      // UC-05b bước 3: Nếu đơn đã COMPLETED (đã trừ kho), gọi hoàn kho đồng bộ qua API nội bộ Inventory.
+      // Nếu Inventory lỗi/timeout -> ném lỗi ngay, giữ nguyên trạng thái đơn hàng (UC-05b 3a).
+      if (order.status === 'COMPLETED' && order.items.length > 0) {
+        const restockItems = order.items
+          .filter((i) => i.sku)
+          .map((i) => ({ productId: i.sku, sku: i.sku, quantity: i.quantity }));
+
+        if (restockItems.length > 0) {
+          await callInternalService({
+            service: 'inventory',
+            method: 'POST',
+            path: '/internal/inventories/restock',
+            body: {
+              storeId: order.storeId,
+              orderId: order.orderId,
+              items: restockItems,
+            },
+            caller: 'order-service',
+            traceId,
+            idempotencyKey: `restock:${order.orderId}`.slice(0, 64),
+          });
+        }
+      }
+
+      await db.run(
+        `UPDATE orders
+         SET status = N'CANCELLED', cancel_reason = ?, cancelled_at = ?
+         WHERE id = ?`,
+        reason,
+        new Date(),
+        order.orderId
+      );
+
+      return {
+        data: await loadOrderV1(db, order.orderId),
+      };
+    }
+  );
+};
+
+// 6. GET /api/v1/orders/:orderId/receipt
+export const getOrderReceiptV1 = async (db, auth, orderId) => {
+  const order = await loadOrderV1(db, orderId);
+  if (!order) throw notFound('Không tìm thấy đơn hàng.');
+  if (!isSystemAdmin(auth) && !canAccessBranch(auth, order.storeId)) {
+    throw forbidden('Bạn không có quyền xuất hóa đơn của chi nhánh khác.');
+  }
+
+  const branch = await findBranch(db, order.storeId);
+
+  return {
+    data: {
+      receiptTitle: 'HÓA ĐƠN BÁN LẺ',
+      brandName: 'STORE CHAIN POS',
+      store: {
+        storeId: order.storeId,
+        name: branch?.name ?? `Chi nhánh ${order.storeId}`,
+        address: branch?.address ?? '',
+      },
+      orderId: order.orderId,
+      code: order.code,
+      status: order.status,
+      createdAt: order.createdAt,
+      printedAt: new Date().toISOString(),
+      cashier: {
+        cashierId: order.cashierId,
+        name: order.cashierName,
+      },
+      customer: {
+        customerId: order.customerId,
+        name: order.customerName ?? 'Khách lẻ',
+        phone: order.customerPhone ?? null,
+      },
+      paymentMethod: order.paymentMethod,
+      voucherCode: order.voucherCode,
+      items: order.items,
+      subtotal: order.subtotal,
+      discountAmount: order.discountAmount,
+      totalAmount: order.totalAmount,
+      pointsEarned: order.pointsEarned,
+      footerNote: 'Cảm ơn quý khách và hẹn gặp lại!',
+    },
+  };
+};

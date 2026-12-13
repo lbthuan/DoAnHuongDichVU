@@ -3,11 +3,12 @@
  * Không framework ngoài — chỉ node:http. Mỗi service truyền nhóm route của mình
  * vào `registerRoutes`, nhờ vậy request/response giữ nguyên một khuôn.
  */
+import { config } from './config.mjs';
 import { getDatabase } from './db/connection.mjs';
 import { createRouter } from './http/router.mjs';
-import { corsHeaders, sendError, sendSuccess } from './http/respond.mjs';
-import { authenticate, assertRequestPermission } from './middleware/auth.mjs';
-import { AppError } from './utils/errors.mjs';
+import { corsHeaders, sendError, sendJson, sendSuccess } from './http/respond.mjs';
+import { authenticate, assertRequestPermission, isSystemAdmin } from './middleware/auth.mjs';
+import { AppError, forbidden, unauthorized } from './utils/errors.mjs';
 
 const startedAt = Date.now();
 const loginFailures = new Map();
@@ -35,6 +36,11 @@ export const createApp = ({ name, registerRoutes }) => {
       return;
     }
 
+    const isSoaV1 =
+      (req.url ?? '').startsWith('/api/v1/') ||
+      (req.url ?? '') === '/api/v1' ||
+      (req.url ?? '').startsWith('/internal/');
+
     try {
       let url;
       try {
@@ -43,6 +49,10 @@ export const createApp = ({ name, registerRoutes }) => {
         throw new AppError(400, 'VALIDATION_ERROR', 'Đường dẫn không hợp lệ.');
       }
       const { pathname } = url;
+      const useV1Envelope =
+        pathname.startsWith('/api/v1/') ||
+        pathname === '/api/v1' ||
+        pathname.startsWith('/internal/');
 
       // Health check cho API Gateway và monitoring (đặc tả: mỗi service có GET /health).
       if ((pathname === '/health' || pathname === '/api/health') && method === 'GET') {
@@ -69,10 +79,32 @@ export const createApp = ({ name, registerRoutes }) => {
           : new AppError(404, 'NOT_FOUND', 'Không tìm thấy endpoint.');
       }
 
-      const auth = route.public ? null : await authenticate(db, req);
-      if (auth) await assertRequestPermission(db, auth, route);
+      let auth = null;
+      if (route.internal) {
+        if (req.headers['x-internal-key'] !== config.internalServiceKey) {
+          throw unauthorized('Yêu cầu nội bộ không hợp lệ.');
+        }
+      } else if (!route.public) {
+        auth = await authenticate(db, req);
+        if (route.roles && !isSystemAdmin(auth)) {
+          const mappedRole =
+            auth.role === 'ADMIN'
+              ? 'ADMIN'
+              : auth.role === 'MANAGER' || auth.staffRole === 'Quản lý'
+                ? 'MANAGER'
+                : 'CASHIER';
+          if (!route.roles.includes(mappedRole)) {
+            throw forbidden('Vai trò hiện tại không có quyền thực hiện thao tác này.');
+          }
+        }
+        await assertRequestPermission(db, auth, route);
+      }
+
       const query = Object.fromEntries(url.searchParams.entries());
-      const loginKey = pathname === '/api/auth/login' ? clientAddress(req) : null;
+      const loginKey =
+        pathname === '/api/auth/login' || pathname === '/api/v1/auth/login'
+          ? clientAddress(req)
+          : null;
       if (loginKey) {
         const attempt = loginFailures.get(loginKey);
         if (attempt && attempt.expiresAt > Date.now() && attempt.count >= LOGIN_MAX_FAILURES) {
@@ -98,9 +130,42 @@ export const createApp = ({ name, registerRoutes }) => {
         throw error;
       }
 
-      sendSuccess(res, result ?? { data: null }, origin);
+      if (useV1Envelope) {
+        const out = result ?? { data: null };
+        sendJson(
+          res,
+          out.status ?? 200,
+          {
+            data: out.data ?? null,
+            ...(out.meta ? { meta: out.meta } : {}),
+            ...(out.stale !== undefined ? { stale: out.stale } : {}),
+            error: null,
+          },
+          origin
+        );
+      } else {
+        sendSuccess(res, result ?? { data: null }, origin);
+      }
     } catch (error) {
-      sendError(res, error, origin);
+      if (isSoaV1) {
+        const isAppError = error instanceof AppError;
+        if (!isAppError) console.error('[backend] Lỗi không mong muốn:', error);
+        sendJson(
+          res,
+          isAppError ? error.status : 500,
+          {
+            data: null,
+            error: {
+              code: isAppError ? error.code : 'INTERNAL_ERROR',
+              message: isAppError ? error.message : 'Máy chủ gặp lỗi không mong muốn.',
+              ...(isAppError && error.fields ? { fields: error.fields } : {}),
+            },
+          },
+          origin
+        );
+      } else {
+        sendError(res, error, origin);
+      }
     }
   };
 };

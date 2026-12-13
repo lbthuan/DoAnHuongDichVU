@@ -7,6 +7,11 @@ import { registerStaffRoutes } from './staff.routes.mjs';
 import { registerTransferRoutes } from './transfers.routes.mjs';
 import { registerNotificationRoutes } from './notifications.routes.mjs';
 import { registerPurchaseDraftRoutes } from './purchaseDrafts.routes.mjs';
+import { registerAuthV1Routes } from '../v1/auth.v1.routes.mjs';
+import { registerCatalogV1Routes } from '../v1/catalog.v1.routes.mjs';
+import { registerInventoryV1Routes } from '../v1/inventory.v1.routes.mjs';
+import { registerOrderV1Routes } from '../v1/orders.v1.routes.mjs';
+import { registerLoyaltyV1Routes } from '../v1/loyalty.v1.routes.mjs';
 
 /**
  * Kiến trúc SOA: mỗi microservice chỉ đăng ký nhóm route của mình.
@@ -20,11 +25,11 @@ import { registerPurchaseDraftRoutes } from './purchaseDrafts.routes.mjs';
  * Cổng đọc từ src/config.mjs; API Gateway (gateway/server.mjs) định tuyến tới đây.
  */
 export const SERVICE_ROUTE_GROUPS = {
-  identity: [registerAuthRoutes, registerStaffRoutes, registerNotificationRoutes],
-  catalog: [registerCatalogRoutes],
-  inventory: [registerInventoryRoutes, registerTransferRoutes, registerPurchaseDraftRoutes],
-  order: [registerOrderRoutes],
-  loyalty: [],
+  identity: [registerAuthRoutes, registerStaffRoutes, registerNotificationRoutes, registerAuthV1Routes],
+  catalog: [registerCatalogRoutes, registerCatalogV1Routes],
+  inventory: [registerInventoryRoutes, registerTransferRoutes, registerPurchaseDraftRoutes, registerInventoryV1Routes],
+  order: [registerOrderRoutes, registerOrderV1Routes],
+  loyalty: [registerLoyaltyV1Routes],
   integration: [],
   report: [registerDashboardRoutes],
 };
@@ -85,4 +90,30 @@ export const ENDPOINTS = [
   'PATCH  /api/notifications/:id/read',
   'PATCH  /api/notifications/read-all',
   'DELETE /api/notifications',
+  'POST   /api/v1/auth/login',
+  'POST   /api/v1/auth/logout',
+  'POST   /api/v1/auth/refresh',
+  'POST   /api/v1/auth/heartbeat',
+  'GET    /api/v1/auth/me',
+  'GET    /api/v1/products',
+  'GET    /api/v1/products/barcode/:barcode',
+  'GET    /api/v1/products/:productId',
+  'GET    /api/v1/inventories',
+  'POST   /api/v1/orders/preview',
+  'POST   /api/v1/orders',
+  'GET    /api/v1/orders',
+  'GET    /api/v1/orders/:orderId',
+  'POST   /api/v1/orders/:orderId/cancel',
+  'GET    /api/v1/orders/:orderId/receipt',
+  'GET    /api/v1/loyalty/customers/lookup',
+  'POST   /api/v1/loyalty/customers',
+  'GET    /api/v1/loyalty/promotions',
+  'POST   /api/v1/loyalty/promotions',
+  'PUT    /api/v1/loyalty/promotions/:promotionId',
+  'DELETE /api/v1/loyalty/promotions/:promotionId',
+  'GET    /api/v1/loyalty/config',
+  'PUT    /api/v1/loyalty/config',
+  'POST   /api/v1/loyalty/vouchers/redeem',
+  'GET    /api/v1/loyalty/customers/:customerId/points',
+  'GET    /api/v1/loyalty/customers/:customerId/vouchers',
 ];
