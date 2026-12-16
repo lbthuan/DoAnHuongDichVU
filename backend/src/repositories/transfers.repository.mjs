@@ -154,6 +154,7 @@ const TRANSFER_COLUMNS = {
   note: 'note',
   shortageNote: 'shortage_note',
   shortageReportedAt: 'shortage_reported_at',
+  rejectReason: 'reject_reason',
 };
 
 export const updateTransfer = async (db, transferId, patch) => {

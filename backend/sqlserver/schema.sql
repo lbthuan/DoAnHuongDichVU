@@ -149,11 +149,12 @@ CREATE TABLE dbo.stock_transfers (
   note                 NVARCHAR(300) NULL,
   shortage_note        NVARCHAR(300) NULL,
   shortage_reported_at DATETIME2(0)  NULL,
+  reject_reason        NVARCHAR(300) NULL,
   created_at           DATETIME2(0)  NOT NULL,
   CONSTRAINT FK_transfers_from FOREIGN KEY (from_branch_id) REFERENCES dbo.branches(id),
   CONSTRAINT FK_transfers_to FOREIGN KEY (to_branch_id) REFERENCES dbo.branches(id),
   CONSTRAINT CK_transfers_type CHECK (type IN (N'IMPORT', N'TRANSFER')),
-  CONSTRAINT CK_transfers_status CHECK (status IN (N'PENDING', N'RECEIVED', N'SHORTAGE', N'CANCELLED'))
+  CONSTRAINT CK_transfers_status CHECK (status IN (N'PENDING', N'APPROVED', N'RECEIVED', N'SHORTAGE', N'CANCELLED', N'REJECTED'))
 );
 GO
 CREATE INDEX idx_transfers_to ON dbo.stock_transfers(to_branch_id);

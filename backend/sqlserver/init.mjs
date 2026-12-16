@@ -9,6 +9,9 @@ import fs from 'node:fs';
 import { config } from '../src/config.mjs';
 import { closeDatabase, getPool } from '../src/db/connection.mjs';
 import { ensurePosAndLoyaltySchema } from './pos-loyalty-migration.mjs';
+import { ensureCategoriesSchema } from './categories-migration.mjs';
+import { ensureTransfersApprovalSchema } from './transfers-approval-migration.mjs';
+import { ensureAuditsSchema } from './audits-migration.mjs';
 
 const reset = process.argv.includes('--reset');
 const pool = await getPool();
@@ -489,6 +492,9 @@ await ensureManagerPricingIsAdminGranted();
 await ensureStaffOperationalPermissions();
 await ensureThreeStaffRolesAndScopedPricing();
 await ensurePosAndLoyaltySchema(pool);
+await ensureCategoriesSchema(pool);
+await ensureTransfersApprovalSchema(pool);
+await ensureAuditsSchema(pool);
 
 console.log('');
 console.log(`  CSDL: ${config.databaseLabel}`);

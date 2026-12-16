@@ -36,9 +36,12 @@ const LEGACY_ROUTES = [
 const V1_ROUTES = [
   { prefix: '/api/v1/auth', service: 'identity' },
   { prefix: '/api/v1/products', service: 'catalog' },
+  { prefix: '/api/v1/categories', service: 'catalog' },
   { prefix: '/api/v1/inventories', service: 'inventory' },
   { prefix: '/api/v1/orders', service: 'order' },
   { prefix: '/api/v1/loyalty', service: 'loyalty' },
+  { prefix: '/api/v1/stores', service: 'identity' },
+  { prefix: '/api/v1/reports', service: 'report' },
 ];
 
 const matchesPrefix = (pathname, prefix) =>

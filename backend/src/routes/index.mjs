@@ -9,9 +9,12 @@ import { registerNotificationRoutes } from './notifications.routes.mjs';
 import { registerPurchaseDraftRoutes } from './purchaseDrafts.routes.mjs';
 import { registerAuthV1Routes } from '../v1/auth.v1.routes.mjs';
 import { registerCatalogV1Routes } from '../v1/catalog.v1.routes.mjs';
+import { registerCategoriesV1Routes } from '../v1/categories.v1.routes.mjs';
 import { registerInventoryV1Routes } from '../v1/inventory.v1.routes.mjs';
 import { registerOrderV1Routes } from '../v1/orders.v1.routes.mjs';
 import { registerLoyaltyV1Routes } from '../v1/loyalty.v1.routes.mjs';
+import { registerStoresV1Routes } from '../v1/stores.v1.routes.mjs';
+import { registerReportsV1Routes } from '../v1/reports.v1.routes.mjs';
 
 /**
  * Kiến trúc SOA: mỗi microservice chỉ đăng ký nhóm route của mình.
@@ -25,13 +28,13 @@ import { registerLoyaltyV1Routes } from '../v1/loyalty.v1.routes.mjs';
  * Cổng đọc từ src/config.mjs; API Gateway (gateway/server.mjs) định tuyến tới đây.
  */
 export const SERVICE_ROUTE_GROUPS = {
-  identity: [registerAuthRoutes, registerStaffRoutes, registerNotificationRoutes, registerAuthV1Routes],
-  catalog: [registerCatalogRoutes, registerCatalogV1Routes],
+  identity: [registerAuthRoutes, registerStaffRoutes, registerNotificationRoutes, registerAuthV1Routes, registerStoresV1Routes],
+  catalog: [registerCatalogRoutes, registerCatalogV1Routes, registerCategoriesV1Routes],
   inventory: [registerInventoryRoutes, registerTransferRoutes, registerPurchaseDraftRoutes, registerInventoryV1Routes],
   order: [registerOrderRoutes, registerOrderV1Routes],
   loyalty: [registerLoyaltyV1Routes],
   integration: [],
-  report: [registerDashboardRoutes],
+  report: [registerDashboardRoutes, registerReportsV1Routes],
 };
 
 /** Đăng ký route của đúng một service (dùng khi chạy tách tiến trình). */
@@ -95,10 +98,30 @@ export const ENDPOINTS = [
   'POST   /api/v1/auth/refresh',
   'POST   /api/v1/auth/heartbeat',
   'GET    /api/v1/auth/me',
+  'GET    /api/v1/stores',
+  'POST   /api/v1/stores',
+  'PUT    /api/v1/stores/:id',
+  'DELETE /api/v1/stores/:id',
+  'GET    /api/v1/categories',
+  'POST   /api/v1/categories',
+  'PUT    /api/v1/categories/:id',
+  'DELETE /api/v1/categories/:id',
   'GET    /api/v1/products',
+  'POST   /api/v1/products',
+  'PATCH  /api/v1/products/:sku/status',
   'GET    /api/v1/products/barcode/:barcode',
   'GET    /api/v1/products/:productId',
   'GET    /api/v1/inventories',
+  'GET    /api/v1/inventories/alerts',
+  'GET    /api/v1/inventories/transfers',
+  'POST   /api/v1/inventories/transfers/:id/approve',
+  'POST   /api/v1/inventories/transfers/:id/reject',
+  'GET    /api/v1/inventories/audits',
+  'GET    /api/v1/inventories/audits/:id',
+  'POST   /api/v1/inventories/audits',
+  'PATCH  /api/v1/inventories/audits/:id',
+  'POST   /api/v1/inventories/audits/:id/close',
+  'POST   /api/v1/inventories/audits/:id/cancel',
   'POST   /api/v1/orders/preview',
   'POST   /api/v1/orders',
   'GET    /api/v1/orders',
@@ -116,4 +139,8 @@ export const ENDPOINTS = [
   'POST   /api/v1/loyalty/vouchers/redeem',
   'GET    /api/v1/loyalty/customers/:customerId/points',
   'GET    /api/v1/loyalty/customers/:customerId/vouchers',
+  'GET    /api/v1/reports/dashboard',
+  'GET    /api/v1/reports/revenue',
+  'GET    /api/v1/reports/top-products',
+  'GET    /api/v1/reports/stores-comparison',
 ];

@@ -8,9 +8,11 @@
  */
 import { withTransaction } from '../db/connection.mjs';
 import { readJsonBody } from '../http/respond.mjs';
-import { isSystemAdmin } from '../middleware/auth.mjs';
+import { effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';
 import { AppError, badRequest, forbidden } from '../utils/errors.mjs';
 import { executeIdempotent, requireIdempotencyKey } from './idempotency.mjs';
+import * as transfersService from '../services/transfers.service.mjs';
+import * as auditsService from '../services/audits.service.mjs';
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
 const clampPage = (v) => {
@@ -21,6 +23,66 @@ const clampSize = (v, fallback = 50) => {
   const n = Math.floor(Number(v));
   if (!Number.isFinite(n) || n < 1) return fallback;
   return Math.min(n, 100);
+};
+
+/** Cảnh báo tồn thấp (M13): Manager chỉ xem được chi nhánh mình, Admin xem mọi chi nhánh. */
+export const resolveAlertStoreId = (auth, requestedStore) =>
+  effectiveBranchId(auth, asText(requestedStore) || null);
+
+export const mapAlertRow = (row) => {
+  const quantity = Number(row.quantity ?? 0);
+  const minQuantity = Number(row.min_threshold ?? 0);
+  return {
+    inventoryId: row.id,
+    storeId: row.branch_id,
+    storeName: row.store_name ?? null,
+    productId: row.sku,
+    sku: row.sku,
+    name: row.name,
+    category: row.category,
+    unit: row.unit,
+    barcode: row.barcode ?? null,
+    quantity,
+    minQuantity,
+    shortageQuantity: Math.max(minQuantity - quantity, 0),
+    updatedAt: row.updated_at,
+  };
+};
+
+export const listInventoryAlerts = async (db, auth, query = {}) => {
+  const storeId = resolveAlertStoreId(auth, query.storeId);
+  const page = clampPage(query.page);
+  const size = clampSize(query.size, 50);
+  const where = ['i.quantity <= p.min_threshold'];
+  const params = [];
+  if (storeId) {
+    where.push('i.branch_id = ?');
+    params.push(storeId);
+  }
+  const clause = `WHERE ${where.join(' AND ')}`;
+
+  const countRow = await db.get(
+    `SELECT COUNT(*) AS total
+     FROM inventory i
+     JOIN products p ON p.sku = i.sku
+     ${clause}`,
+    ...params
+  );
+  const total = countRow?.total ?? 0;
+
+  const rows = await db.all(
+    `SELECT i.id, i.branch_id, b.name AS store_name, i.sku, i.quantity, i.updated_at,
+            p.name, p.category, p.unit, p.barcode, p.min_threshold
+     FROM inventory i
+     JOIN products p ON p.sku = i.sku
+     LEFT JOIN branches b ON b.id = i.branch_id
+     ${clause}
+     ORDER BY (p.min_threshold - i.quantity) DESC, i.sku
+     OFFSET ${(page - 1) * size} ROWS FETCH NEXT ${size} ROWS ONLY`,
+    ...params
+  );
+
+  return { data: rows.map(mapAlertRow), meta: { page, size, total } };
 };
 
 export const registerInventoryV1Routes = (router) => {
@@ -110,7 +172,83 @@ export const registerInventoryV1Routes = (router) => {
     { permission: null }
   );
 
-  // 2. INTERNAL: POST /internal/inventories/deduct (FR-IV-06a, BR-IV-01)
+  // 2. GET /api/v1/inventories/alerts (M13: cảnh báo tồn thấp, Manager chỉ chi nhánh mình)
+  router.get(
+    '/api/v1/inventories/alerts',
+    async ({ db, auth, query }) => listInventoryAlerts(db, auth, query),
+    { permission: 'inventory' }
+  );
+
+  // 3. GET /api/v1/inventories/transfers (M12: danh sách phiếu chuyển kho)
+  router.get(
+    '/api/v1/inventories/transfers',
+    async ({ db, auth, query }) =>
+      transfersService.list(db, auth, {
+        ...query,
+        branchId: asText(query.storeId) || asText(query.branchId) || undefined,
+      }),
+    { permission: 'inventory' }
+  );
+
+  // 4. POST /api/v1/inventories/transfers/:id/approve (M12: duyệt, trừ kho nguồn)
+  router.post(
+    '/api/v1/inventories/transfers/:id/approve',
+    ({ db, auth, params }) => transfersService.approve(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 5. POST /api/v1/inventories/transfers/:id/reject (M12: từ chối kèm lý do, không trừ kho)
+  router.post(
+    '/api/v1/inventories/transfers/:id/reject',
+    async ({ db, auth, params, req }) =>
+      transfersService.reject(db, auth, params.id, await readJsonBody(req)),
+    { permission: 'inventory' }
+  );
+
+  // 6. GET /api/v1/inventories/audits (M9: danh sách phiếu kiểm kê)
+  router.get(
+    '/api/v1/inventories/audits',
+    async ({ db, auth, query }) => auditsService.list(db, auth, query),
+    { permission: 'inventory' }
+  );
+
+  // 7. GET /api/v1/inventories/audits/:id (M9: chi tiết phiếu kiểm kê)
+  router.get(
+    '/api/v1/inventories/audits/:id',
+    async ({ db, auth, params }) => auditsService.getById(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 8. POST /api/v1/inventories/audits (M9: tạo phiếu, chụp tồn hệ thống)
+  router.post(
+    '/api/v1/inventories/audits',
+    async ({ db, auth, req }) => auditsService.create(db, auth, await readJsonBody(req)),
+    { permission: 'inventory' }
+  );
+
+  // 9. PATCH /api/v1/inventories/audits/:id (M9: nhập số đếm thực tế)
+  router.patch(
+    '/api/v1/inventories/audits/:id',
+    async ({ db, auth, params, req }) =>
+      auditsService.updateCount(db, auth, params.id, await readJsonBody(req)),
+    { permission: 'inventory' }
+  );
+
+  // 10. POST /api/v1/inventories/audits/:id/close (M10: chốt phiếu, điều chỉnh tồn kho)
+  router.post(
+    '/api/v1/inventories/audits/:id/close',
+    async ({ db, auth, params }) => auditsService.close(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 11. POST /api/v1/inventories/audits/:id/cancel (M9: huỷ phiếu chưa chốt)
+  router.post(
+    '/api/v1/inventories/audits/:id/cancel',
+    async ({ db, auth, params }) => auditsService.cancel(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 12. INTERNAL: POST /internal/inventories/deduct (FR-IV-06a, BR-IV-01)
   router.post(
     '/internal/inventories/deduct',
     async ({ db, req }) => {
@@ -195,7 +333,7 @@ export const registerInventoryV1Routes = (router) => {
     { internal: true }
   );
 
-  // 3. INTERNAL: POST /internal/inventories/restock (FR-IV-06b, UC-05b)
+  // 4. INTERNAL: POST /internal/inventories/restock (FR-IV-06b, UC-05b)
   router.post(
     '/internal/inventories/restock',
     async ({ db, req }) => {

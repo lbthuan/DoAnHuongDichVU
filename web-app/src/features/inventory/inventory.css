@@ -1,0 +1,88 @@
+/* Trang Sản phẩm & Danh mục (M8) — dùng chung biến màu của admin.css / pos.css */
+
+.inventory-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+  max-width: none;
+}
+
+.inventory-form-actions {
+  grid-column: 1 / -1;
+}
+
+.admin-field input[type='number'] {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.admin-field textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.admin-field input[type='number']:focus,
+.admin-field textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.admin-field input:disabled {
+  opacity: 0.6;
+}
+
+.inventory-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.inventory-filters input,
+.inventory-filters select {
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.inventory-filters input:focus,
+.inventory-filters select:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.inventory-search {
+  flex: 1 1 240px;
+  min-width: 200px;
+}
+
+.inventory-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.admin-badge.inactive {
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--muted);
+}

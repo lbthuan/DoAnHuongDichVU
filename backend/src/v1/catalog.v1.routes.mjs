@@ -3,7 +3,15 @@
  * Tách riêng hoàn toàn khỏi các route /api/products/* của Mobile App.
  */
 import { readJsonBody } from '../http/respond.mjs';
-import { AppError, badRequest, notFound } from '../utils/errors.mjs';
+import { hasPermission } from '../middleware/auth.mjs';
+import { findOrCreateCategory } from '../repositories/categories.repository.mjs';
+import {
+  insertProduct,
+  updateProductCostPrice,
+  updateProductDetails,
+  updateProductPrice,
+} from '../repositories/catalog.repository.mjs';
+import { AppError, badRequest, conflict, forbidden, hasFields, notFound } from '../utils/errors.mjs';
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
 const clampPage = (v) => {
@@ -30,6 +38,260 @@ const mapProductV1 = (row) => ({
   minThreshold: row.min_threshold,
   imageFile: row.image_file ?? null,
 });
+
+const PRODUCT_V1_SELECT = `SELECT sku, name, category, unit, price, cost_price, barcode, min_threshold, image_file,
+        COALESCE(status, N'ACTIVE') AS status
+ FROM products`;
+
+const STATUS_VALUES = ['ACTIVE', 'INACTIVE'];
+
+/** Chuẩn hoá + kiểm tra dữ liệu tạo sản phẩm (M6). */
+export const validateNewProduct = (body = {}) => {
+  const sku = asText(body.sku);
+  const name = asText(body.name);
+  const category = asText(body.category);
+  const unit = asText(body.unit);
+  const barcode = asText(body.barcode);
+  const capacityWeight = asText(body.capacityWeight);
+  const appearanceDescription = asText(body.appearanceDescription);
+  const fields = {};
+
+  if (!sku) fields.sku = 'Mã SKU không được để trống.';
+  else if (sku.length > 20) fields.sku = 'Mã SKU tối đa 20 ký tự.';
+  else if (!/^[A-Za-z0-9._-]+$/.test(sku)) {
+    fields.sku = 'Mã SKU chỉ gồm chữ, số và các ký tự . _ -';
+  }
+  if (!name) fields.name = 'Tên sản phẩm không được để trống.';
+  else if (name.length > 160) fields.name = 'Tên sản phẩm tối đa 160 ký tự.';
+  if (!category) fields.category = 'Danh mục không được để trống.';
+  else if (category.length > 50) fields.category = 'Danh mục tối đa 50 ký tự.';
+  if (!unit) fields.unit = 'Đơn vị không được để trống.';
+  else if (unit.length > 20) fields.unit = 'Đơn vị tối đa 20 ký tự.';
+  if (barcode.length > 50) fields.barcode = 'Mã vạch tối đa 50 ký tự.';
+  if (capacityWeight.length > 80) fields.capacityWeight = 'Tối đa 80 ký tự.';
+  if (appearanceDescription.length > 300) fields.appearanceDescription = 'Tối đa 300 ký tự.';
+
+  const rawPrice = Number(body.price);
+  if (!Number.isFinite(rawPrice) || rawPrice < 0) {
+    fields.price = 'Giá bán phải là số không âm.';
+  }
+
+  const rawMin = body.minThreshold === undefined || body.minThreshold === null ? 10 : Number(body.minThreshold);
+  if (!Number.isInteger(rawMin) || rawMin < 0 || rawMin > 1_000_000) {
+    fields.minThreshold = 'Nhập số nguyên từ 0 đến 1.000.000';
+  }
+
+  const rawCost = body.costPrice === undefined || body.costPrice === null ? null : Number(body.costPrice);
+  if (rawCost !== null && (!Number.isFinite(rawCost) || rawCost < 0)) {
+    fields.costPrice = 'Giá nhập phải là số không âm.';
+  }
+
+  if (hasFields(fields)) {
+    throw badRequest('Thông tin sản phẩm không hợp lệ.', fields);
+  }
+
+  return {
+    sku,
+    name,
+    category,
+    unit,
+    price: Math.round(rawPrice),
+    costPrice: rawCost === null ? null : Math.round(rawCost),
+    barcode: barcode || null,
+    capacityWeight: capacityWeight || null,
+    appearanceDescription: appearanceDescription || null,
+    minThreshold: rawMin,
+  };
+};
+
+/** M6: POST /api/v1/products — tạo sản phẩm mới, trạng thái ban đầu ACTIVE. */
+export const createProductV1 = async (db, _auth, body = {}) => {
+  const input = validateNewProduct(body);
+
+  const existing = await db.get('SELECT sku FROM products WHERE sku = ?', input.sku);
+  if (existing) {
+    throw conflict('SKU_ALREADY_EXISTS', `Sản phẩm có mã SKU "${input.sku}" đã tồn tại.`);
+  }
+  if (input.barcode) {
+    const duplicated = await db.get(
+      'SELECT sku FROM products WHERE barcode = ?',
+      input.barcode
+    );
+    if (duplicated) {
+      throw conflict(
+        'BARCODE_ALREADY_EXISTS',
+        `Mã vạch "${input.barcode}" đã được dùng cho sản phẩm ${duplicated.sku}.`
+      );
+    }
+  }
+
+  const category = await findOrCreateCategory(db, input.category);
+
+  try {
+    await insertProduct(db, {
+      ...input,
+      category: category.name,
+      categoryId: category.id,
+    });
+  } catch (error) {
+    // Hai request tạo cùng lúc có thể vượt qua bước kiểm tra trùng → unique index chặn.
+    if (error?.number === 2601 || error?.number === 2627) {
+      const isBarcode = /barcode/i.test(error.message ?? '');
+      throw conflict(
+        isBarcode ? 'BARCODE_ALREADY_EXISTS' : 'SKU_ALREADY_EXISTS',
+        isBarcode ? 'Mã vạch này đã được dùng cho sản phẩm khác.' : 'Mã SKU này đã tồn tại.'
+      );
+    }
+    throw error;
+  }
+
+  const row = await db.get(`${PRODUCT_V1_SELECT} WHERE sku = ?`, input.sku);
+  return { data: mapProductV1(row), status: 201 };
+};
+
+/** Chuẩn hoá + kiểm tra dữ liệu sửa sản phẩm (M8). SKU không đổi. */
+export const validateProductUpdate = (body = {}) => {
+  const name = asText(body.name);
+  const category = asText(body.category);
+  const unit = asText(body.unit);
+  const barcode = asText(body.barcode);
+  const capacityWeight = asText(body.capacityWeight);
+  const appearanceDescription = asText(body.appearanceDescription);
+  const fields = {};
+
+  if (!name) fields.name = 'Tên sản phẩm không được để trống.';
+  else if (name.length > 160) fields.name = 'Tên sản phẩm tối đa 160 ký tự.';
+  if (!category) fields.category = 'Danh mục không được để trống.';
+  else if (category.length > 50) fields.category = 'Danh mục tối đa 50 ký tự.';
+  if (!unit) fields.unit = 'Đơn vị không được để trống.';
+  else if (unit.length > 20) fields.unit = 'Đơn vị tối đa 20 ký tự.';
+  if (barcode.length > 50) fields.barcode = 'Mã vạch tối đa 50 ký tự.';
+  if (capacityWeight.length > 80) fields.capacityWeight = 'Tối đa 80 ký tự.';
+  if (appearanceDescription.length > 300) fields.appearanceDescription = 'Tối đa 300 ký tự.';
+
+  const rawMin = body.minThreshold === undefined || body.minThreshold === null ? 10 : Number(body.minThreshold);
+  if (!Number.isInteger(rawMin) || rawMin < 0 || rawMin > 1_000_000) {
+    fields.minThreshold = 'Nhập số nguyên từ 0 đến 1.000.000';
+  }
+
+  let costPrice;
+  if (body.costPrice !== undefined && body.costPrice !== null && body.costPrice !== '') {
+    const rawCost = Number(body.costPrice);
+    if (!Number.isFinite(rawCost) || rawCost < 0) {
+      fields.costPrice = 'Giá nhập phải là số không âm.';
+    } else {
+      costPrice = Math.round(rawCost);
+    }
+  }
+
+  let price;
+  if (body.price !== undefined && body.price !== null && body.price !== '') {
+    const rawPrice = Number(body.price);
+    if (!Number.isFinite(rawPrice) || rawPrice < 0) {
+      fields.price = 'Giá bán phải là số không âm.';
+    } else {
+      price = Math.round(rawPrice);
+    }
+  }
+
+  if (hasFields(fields)) {
+    throw badRequest('Thông tin sản phẩm không hợp lệ.', fields);
+  }
+
+  return {
+    name,
+    category,
+    unit,
+    barcode: barcode || null,
+    capacityWeight: capacityWeight || null,
+    appearanceDescription: appearanceDescription || null,
+    minThreshold: rawMin,
+    costPrice,
+    price,
+  };
+};
+
+/** M8: PATCH /api/v1/products/:sku — sửa thông tin sản phẩm (không đổi SKU). */
+export const updateProductV1 = async (db, auth, sku, body = {}) => {
+  const productSku = asText(sku);
+  if (!productSku) throw badRequest('Thiếu mã SKU.');
+
+  const existing = await db.get('SELECT sku FROM products WHERE sku = ?', productSku);
+  if (!existing) throw notFound(`Không tìm thấy sản phẩm có mã ${productSku}.`);
+
+  const input = validateProductUpdate(body);
+
+  if (input.barcode) {
+    const duplicated = await db.get(
+      'SELECT sku FROM products WHERE barcode = ? AND sku <> ?',
+      input.barcode,
+      productSku
+    );
+    if (duplicated) {
+      throw conflict(
+        'BARCODE_ALREADY_EXISTS',
+        `Mã vạch "${input.barcode}" đã được dùng cho sản phẩm ${duplicated.sku}.`
+      );
+    }
+  }
+
+  if (input.price !== undefined && !(await hasPermission(db, auth, 'pricing'))) {
+    throw forbidden('Tài khoản không có quyền chỉnh giá bán.');
+  }
+
+  const category = await findOrCreateCategory(db, input.category);
+
+  try {
+    await updateProductDetails(db, productSku, {
+      name: input.name,
+      category: category.name,
+      categoryId: category.id,
+      unit: input.unit,
+      barcode: input.barcode,
+      capacityWeight: input.capacityWeight,
+      appearanceDescription: input.appearanceDescription,
+      minThreshold: input.minThreshold,
+    });
+  } catch (error) {
+    if (error?.number === 2601 || error?.number === 2627) {
+      throw conflict('BARCODE_ALREADY_EXISTS', 'Mã vạch này đã được dùng cho sản phẩm khác.');
+    }
+    throw error;
+  }
+
+  if (input.costPrice !== undefined) {
+    await updateProductCostPrice(db, productSku, input.costPrice);
+  }
+  if (input.price !== undefined) {
+    await updateProductPrice(db, productSku, input.price);
+  }
+
+  const row = await db.get(`${PRODUCT_V1_SELECT} WHERE sku = ?`, productSku);
+  return { data: mapProductV1(row) };
+};
+
+/** M6: PATCH /api/v1/products/:sku/status — ngừng bán / bán lại. */
+export const updateProductStatusV1 = async (db, _auth, sku, body = {}) => {
+  const productSku = asText(sku);
+  if (!productSku) throw badRequest('Thiếu mã SKU.');
+  const status = asText(body.status).toUpperCase();
+  if (!STATUS_VALUES.includes(status)) {
+    throw badRequest('Trạng thái sản phẩm không hợp lệ.', {
+      status: 'Chỉ nhận ACTIVE hoặc INACTIVE',
+    });
+  }
+
+  const existing = await db.get('SELECT sku FROM products WHERE sku = ?', productSku);
+  if (!existing) throw notFound(`Không tìm thấy sản phẩm có mã ${productSku}.`);
+
+  await db.run(
+    `UPDATE products SET status = ? WHERE sku = ?`,
+    status,
+    productSku
+  );
+  const row = await db.get(`${PRODUCT_V1_SELECT} WHERE sku = ?`, productSku);
+  return { data: mapProductV1(row) };
+};
 
 export const registerCatalogV1Routes = (router) => {
   // GET /api/v1/products — Tìm kiếm sản phẩm cho POS (chỉ ACTIVE khi truyền status=ACTIVE)
@@ -86,6 +348,29 @@ export const registerCatalogV1Routes = (router) => {
       };
     },
     { permission: null }
+  );
+
+  // POST /api/v1/products — Tạo sản phẩm mới (M6, QT-03)
+  router.post(
+    '/api/v1/products',
+    async ({ db, auth, req }) => createProductV1(db, auth, await readJsonBody(req)),
+    { permission: 'products' }
+  );
+
+  // PATCH /api/v1/products/:sku/status — Ngừng bán / bán lại (M6, QT-03)
+  router.patch(
+    '/api/v1/products/:sku/status',
+    async ({ db, auth, params, req }) =>
+      updateProductStatusV1(db, auth, params.sku, await readJsonBody(req)),
+    { permission: 'products' }
+  );
+
+  // PATCH /api/v1/products/:sku — Sửa thông tin sản phẩm (M8, QT-03)
+  router.patch(
+    '/api/v1/products/:sku',
+    async ({ db, auth, params, req }) =>
+      updateProductV1(db, auth, params.sku, await readJsonBody(req)),
+    { permission: 'products' }
   );
 
   // GET /api/v1/products/barcode/:barcode — Quét mã vạch tại quầy POS (UC-10, BR-CT-02)

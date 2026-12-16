@@ -1,7 +1,8 @@
 /**
  * Service phiếu kho:
- * TRANSFER: nguồn −quantity (một lần), đích + số thực nhận.
- * Chỉ phiếu PENDING mới xử lý được; xử lý lại → 409.
+ * TRANSFER (M12): PENDING → APPROVED (duyệt, trừ kho nguồn) → RECEIVED (nhận, cộng kho đích);
+ * hoặc PENDING → REJECTED (từ chối kèm lý do, không trừ kho).
+ * Chỉ phiếu đúng trạng thái mới xử lý được; xử lý lại → 409.
  */
 import { withTransaction } from '../db/connection.mjs';
 import {
@@ -217,15 +218,163 @@ const ensurePending = (note) => {
   }
 };
 
-export const receive = async (db, auth, transferId) =>
-  withTransaction(async (tx) => {
+const ensureTransferType = (note) => {
+  if (note.type !== 'TRANSFER') {
+    throw badRequest('Chỉ duyệt / từ chối được phiếu chuyển kho (TRANSFER).');
+  }
+};
+
+/** M12: duyệt phiếu — trừ tồn kho chi nhánh gửi, không đủ hàng thì báo 409. */
+const deductSourceStock = async (tx, note) => {
+  const moves = [];
+  for (const line of note.items) {
+    const product = await productOfLine(tx, line);
+    const source =
+      (await findInventoryAnyById(tx, line.itemId)) ??
+      (await findInventoryBySku(tx, note.fromBranchId, product.sku));
+    if (!source) {
+      throw new AppError(
+        409,
+        'INSUFFICIENT_STOCK',
+        `Không tìm thấy tồn kho chi nhánh gửi cho ${product.name}.`
+      );
+    }
+    const result = await subtractStock(tx, source.id, line.quantity);
+    if (result.changes !== 1) {
+      throw new AppError(
+        409,
+        'INSUFFICIENT_STOCK',
+        `Tồn kho ${source.name} không đủ để duyệt phiếu (cần ${line.quantity}).`
+      );
+    }
+    moves.push(`${source.branchId}/${source.sku} -${line.quantity}`);
+  }
+  return moves;
+};
+
+/** M12: nhận hàng sau khi duyệt — chuyển lô và cộng tồn kho chi nhánh nhận. */
+const addDestinationStock = async (tx, note) => {
+  const moves = [];
+  for (const line of note.items) {
+    const product = await productOfLine(tx, line);
+    const lotsMoved = await transferInventoryLots(tx, {
+      fromBranchId: note.fromBranchId,
+      toBranchId: note.toBranchId,
+      sku: product.sku,
+      quantity: line.quantity,
+      receivedQuantity: line.quantity,
+      transferId: note.id,
+    });
+    if (!lotsMoved) {
+      throw new AppError(
+        409,
+        'INVENTORY_LOTS_OUT_OF_SYNC',
+        `Không thể xác định đủ lô tồn cho ${product.name}; vui lòng kiểm tra lại số dư kho.`
+      );
+    }
+    const destination = await addStock(tx, {
+      branchId: note.toBranchId,
+      sku: product.sku,
+      quantity: line.quantity,
+    });
+    moves.push(`${destination.branchId}/${destination.sku} +${line.quantity}`);
+  }
+  return moves;
+};
+
+/** M12: duyệt phiếu PENDING → APPROVED (chi nhánh gửi hoặc Admin). */
+export const approve = async (db, auth, transferId, options = {}) => {
+  const runTx = options.runTx ?? withTransaction;
+  return runTx(async (tx) => {
     const note = await getTransfer(tx, transferId);
+    if (!note) throw notFound('Không tìm thấy phiếu kho.');
+    ensureTransferType(note);
     ensurePending(note);
+    if (!canAccessBranch(auth, note.fromBranchId)) {
+      throw forbidden('Chỉ chi nhánh gửi hoặc Admin được duyệt phiếu này.');
+    }
+
+    const moves = await deductSourceStock(tx, note);
+    await updateTransfer(tx, note.id, { status: 'APPROVED', handledByName: auth.name });
+    await notifyBranchMembers(tx, [note.fromBranchId, note.toBranchId], {
+      type: 'STOCK_TRANSFER',
+      title: 'Phiếu chuyển kho đã được duyệt',
+      message: `Phiếu ${note.code} đã được duyệt và trừ kho tại ${note.fromBranchName ?? note.fromBranchId}, chờ ${note.toBranchName ?? note.toBranchId} nhận hàng.`,
+      targetPath: '/(tabs)/inventory?tab=transfers',
+      entityType: 'STOCK_TRANSFER',
+      entityId: note.id,
+      eventKey: 'APPROVED',
+    });
+
+    console.log(`   ↳ duyệt ${note.code}: ${moves.join(', ')}`);
+    return {
+      data: await getTransfer(tx, note.id),
+      message: 'Đã duyệt phiếu chuyển kho và trừ kho chi nhánh gửi',
+    };
+  });
+};
+
+/** M12: từ chối phiếu PENDING → REJECTED kèm lý do, không trừ kho. */
+export const reject = async (db, auth, transferId, body = {}, options = {}) => {
+  const runTx = options.runTx ?? withTransaction;
+  return runTx(async (tx) => {
+    const note = await getTransfer(tx, transferId);
+    if (!note) throw notFound('Không tìm thấy phiếu kho.');
+    ensureTransferType(note);
+    ensurePending(note);
+    if (!canAccessBranch(auth, note.fromBranchId)) {
+      throw forbidden('Chỉ chi nhánh gửi hoặc Admin được từ chối phiếu này.');
+    }
+
+    const reason = asText(body?.reason ?? body?.rejectReason).slice(0, 300);
+    if (!reason) {
+      throw badRequest('Vui lòng nhập lý do từ chối.', { reason: 'Bắt buộc' });
+    }
+
+    await updateTransfer(tx, note.id, {
+      status: 'REJECTED',
+      handledByName: auth.name,
+      rejectReason: reason,
+    });
+    await notifyBranchMembers(tx, [note.fromBranchId, note.toBranchId], {
+      type: 'STOCK_TRANSFER',
+      title: 'Phiếu chuyển kho bị từ chối',
+      message: `Phiếu ${note.code} đã bị từ chối. Lý do: ${reason}`,
+      targetPath: '/(tabs)/inventory?tab=transfers',
+      entityType: 'STOCK_TRANSFER',
+      entityId: note.id,
+      eventKey: 'REJECTED',
+    });
+
+    console.log(`   ↳ từ chối ${note.code}: ${reason}`);
+    return {
+      data: await getTransfer(tx, note.id),
+      message: 'Đã từ chối phiếu chuyển kho',
+    };
+  });
+};
+
+/** M12: nhận hàng — chỉ nhận phiếu đã duyệt (APPROVED), cộng kho chi nhánh nhận. */
+export const receive = async (db, auth, transferId, options = {}) => {
+  const runTx = options.runTx ?? withTransaction;
+  return runTx(async (tx) => {
+    const note = await getTransfer(tx, transferId);
+    if (!note) throw notFound('Không tìm thấy phiếu kho.');
+    if (note.status === 'PENDING') {
+      throw new AppError(
+        409,
+        'TRANSFER_NOT_APPROVED',
+        'Phiếu chuyển kho chưa được duyệt.'
+      );
+    }
+    if (note.status !== 'APPROVED') {
+      throw new AppError(409, 'TRANSFER_ALREADY_PROCESSED', 'Phiếu kho này đã được xử lý.');
+    }
     if (!canAccessBranch(auth, note.toBranchId)) {
       throw forbidden('Chỉ chi nhánh nhận hàng được xác nhận phiếu này.');
     }
 
-    const moves = await applyStock(tx, note);
+    const moves = await addDestinationStock(tx, note);
     await updateTransfer(tx, note.id, { status: 'RECEIVED', handledByName: auth.name });
     await notifyBranchMembers(tx, [note.fromBranchId, note.toBranchId], {
       type: 'STOCK_TRANSFER',
@@ -243,6 +392,7 @@ export const receive = async (db, auth, transferId) =>
       message: 'Đã xác nhận nhận hàng và cập nhật tồn kho',
     };
   });
+};
 
 /**
  * Chuẩn hoá báo thiếu: chỉ nhận mặt hàng thuộc phiếu, số thiếu 0…quantity,

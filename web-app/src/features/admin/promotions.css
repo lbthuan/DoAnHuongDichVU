@@ -1,0 +1,82 @@
+/* Trang Khuyến mãi (M14) — dùng chung biến màu của admin.css / pos.css */
+
+.promo-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+  max-width: none;
+}
+
+.promo-form-actions {
+  grid-column: 1 / -1;
+}
+
+.admin-field input[type='number'],
+.admin-field input[type='datetime-local'],
+.admin-field select,
+.admin-field textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.admin-field textarea {
+  resize: vertical;
+  min-height: 70px;
+}
+
+.admin-field input[type='number']:focus,
+.admin-field input[type='datetime-local']:focus,
+.admin-field select:focus,
+.admin-field textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.admin-field input:disabled,
+.admin-field select:disabled,
+.admin-field textarea:disabled {
+  opacity: 0.6;
+}
+
+.promo-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.promo-filters select {
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.promo-filters select:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.promo-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.admin-badge.inactive {
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--muted);
+}
