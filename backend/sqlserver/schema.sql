@@ -217,26 +217,6 @@ CREATE TABLE dbo.stock_transfer_shortage_lines (
 GO
 
 -- ---------------------------------------------------------------------
---  Nháp phiếu nhập hàng (lưu theo tài khoản, còn sau khi đăng xuất)
--- ---------------------------------------------------------------------
-CREATE TABLE dbo.purchase_drafts (
-  id                NVARCHAR(40)  NOT NULL CONSTRAINT PK_purchase_drafts PRIMARY KEY,
-  code              NVARCHAR(30)  NOT NULL,
-  branch_id         NVARCHAR(20)  NOT NULL,
-  created_by_user_id NVARCHAR(20) NOT NULL,
-  created_by_name   NVARCHAR(100) NOT NULL,
-  payload           NVARCHAR(MAX) NOT NULL,
-  updated_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSDATETIME(),
-  CONSTRAINT FK_purchase_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
-  CONSTRAINT FK_purchase_drafts_owner FOREIGN KEY (created_by_user_id)
-    REFERENCES dbo.accounts(user_id) ON DELETE CASCADE
-);
-GO
-CREATE INDEX idx_purchase_drafts_owner
-  ON dbo.purchase_drafts(created_by_user_id, updated_at DESC);
-GO
-
--- ---------------------------------------------------------------------
 --  Nhân viên & tài khoản
 -- ---------------------------------------------------------------------
 CREATE TABLE dbo.staff (
@@ -307,6 +287,26 @@ CREATE TABLE dbo.accounts (
   CONSTRAINT FK_accounts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
   CONSTRAINT CK_accounts_role CHECK (role IN (N'ADMIN', N'MANAGER', N'STAFF'))
 );
+GO
+
+-- ---------------------------------------------------------------------
+--  Nháp phiếu nhập hàng (lưu theo tài khoản, còn sau khi đăng xuất)
+-- ---------------------------------------------------------------------
+CREATE TABLE dbo.purchase_drafts (
+  id                NVARCHAR(40)  NOT NULL CONSTRAINT PK_purchase_drafts PRIMARY KEY,
+  code              NVARCHAR(30)  NOT NULL,
+  branch_id         NVARCHAR(20)  NOT NULL,
+  created_by_user_id NVARCHAR(20) NOT NULL,
+  created_by_name   NVARCHAR(100) NOT NULL,
+  payload           NVARCHAR(MAX) NOT NULL,
+  updated_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSDATETIME(),
+  CONSTRAINT FK_purchase_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+  CONSTRAINT FK_purchase_drafts_owner FOREIGN KEY (created_by_user_id)
+    REFERENCES dbo.accounts(user_id) ON DELETE CASCADE
+);
+GO
+CREATE INDEX idx_purchase_drafts_owner
+  ON dbo.purchase_drafts(created_by_user_id, updated_at DESC);
 GO
 
 -- ---------------------------------------------------------------------
