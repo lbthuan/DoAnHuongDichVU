@@ -45,6 +45,13 @@ const V1_ROUTES = [
   { prefix: '/api/v1/users', service: 'identity' },
   { prefix: '/api/v1/reports', service: 'report' },
 ];
+
+/** Đường SOAP hoá đơn điện tử & API đối soát log (Bạn B, 2026-12-18). */
+const SOAP_ROUTES = [
+  { prefix: '/soap/invoice', service: 'integration' },
+  { prefix: '/api/v1/integrations', service: 'integration' },
+];
+
 const matchesPrefix = (pathname, prefix) =>
   pathname === prefix || pathname.startsWith(`${prefix}/`);
 
@@ -55,6 +62,11 @@ const resolveTarget = (pathname) => {
     }
   }
   for (const route of V1_ROUTES) {
+    if (matchesPrefix(pathname, route.prefix)) {
+      return { service: route.service, path: pathname };
+    }
+  }
+  for (const route of SOAP_ROUTES) {
     if (matchesPrefix(pathname, route.prefix)) {
       return { service: route.service, path: pathname };
     }

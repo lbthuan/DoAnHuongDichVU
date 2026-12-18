@@ -10,6 +10,7 @@ SET ANSI_NULLS ON;
 GO
 
 -- Xoá theo thứ tự phụ thuộc (chạy lại được nhiều lần)
+DROP TABLE IF EXISTS dbo.invoice_sync_logs;
 DROP VIEW IF EXISTS dbo.inventory_detail;
 DROP TABLE IF EXISTS dbo.expired_disposal_evidence;
 DROP TABLE IF EXISTS dbo.expired_disposals;
@@ -443,6 +444,32 @@ CREATE TABLE dbo.revenue_points (
   CONSTRAINT CK_revenue_height CHECK (height_percent BETWEEN 0 AND 100),
   CONSTRAINT CK_revenue_active CHECK (is_active IN (0, 1))
 );
+GO
+
+-- ---------------------------------------------------------------------
+--  Log đồng bộ hoá đơn điện tử (SOAP giả lập, Bạn B 2026-12-18)
+-- ---------------------------------------------------------------------
+CREATE TABLE dbo.invoice_sync_logs (
+  id              NVARCHAR(40)  NOT NULL CONSTRAINT PK_invoice_sync_logs PRIMARY KEY,
+  idempotency_key NVARCHAR(64)  NULL,
+  order_id        NVARCHAR(40)  NULL,
+  trace_id        NVARCHAR(40)  NOT NULL,
+  status          NVARCHAR(20)  NOT NULL,
+  invoice_id      NVARCHAR(40)  NULL,
+  tax_code        NVARCHAR(20)  NULL,
+  total_amount    INT           NULL,
+  item_count      INT           NOT NULL CONSTRAINT DF_invoice_logs_items DEFAULT 0,
+  request_xml     NVARCHAR(MAX) NULL,
+  response_xml    NVARCHAR(MAX) NULL,
+  error_message   NVARCHAR(400) NULL,
+  retry_count     INT           NOT NULL CONSTRAINT DF_invoice_logs_retry DEFAULT 0,
+  created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_invoice_logs_created DEFAULT SYSDATETIME(),
+  CONSTRAINT CK_invoice_logs_status CHECK (status IN (N'SYNCED', N'FAILED'))
+);
+GO
+CREATE INDEX idx_invoice_sync_logs_created ON dbo.invoice_sync_logs(created_at DESC, id DESC);
+GO
+CREATE INDEX idx_invoice_sync_logs_idem ON dbo.invoice_sync_logs(idempotency_key, status);
 GO
 
 -- ---------------------------------------------------------------------

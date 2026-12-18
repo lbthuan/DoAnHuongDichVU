@@ -83,6 +83,9 @@ export const config = {
   internalServiceKey: env('INTERNAL_SERVICE_KEY', 'soa-internal-dev-key-2026'),
   /** Timeout mặc định khi gọi HTTP liên service (5000ms theo đặc tả). */
   internalTimeoutMs: positivePort(env('INTERNAL_TIMEOUT_MS', ''), 5000),
+  /** Hoá đơn điện tử: hiện chỉ có chế độ giả lập theo mẫu XML của đặc tả. */
+  invoiceProvider: env('INVOICE_PROVIDER', 'mock'),
+  invoiceMockTaxCode: env('INVOICE_MOCK_TAX_CODE', '0312345678'),
   /** Cổng riêng của từng microservice — chỉ bind 127.0.0.1 (nội bộ). */
   servicePorts: {
     identity: positivePort(env('IDENTITY_PORT', ''), 5001),
@@ -100,6 +103,9 @@ if (config.env === 'production') {
     throw new Error('Production requires a unique TOKEN_SECRET of at least 32 characters.');
   }
   if (!config.corsOrigin) throw new Error('Production requires an explicit CORS_ORIGIN.');
+  if (config.invoiceProvider !== 'mock') {
+    throw new Error('Only INVOICE_PROVIDER=mock is supported (no real e-invoice provider is configured).');
+  }
 } else if (config.tokenSecret === 'backend-dev-secret-doi-khi-chay-that') {
   console.warn('[backend] TOKEN_SECRET đang dùng giá trị phát triển; hãy thay khi triển khai.');
 }

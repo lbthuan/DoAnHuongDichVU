@@ -17,6 +17,7 @@ import { registerStoresV1Routes } from '../v1/stores.v1.routes.mjs';
 import { registerStaffV1Routes } from '../v1/staff.v1.routes.mjs';
 import { registerUsersV1Routes } from '../v1/users.v1.routes.mjs';
 import { registerReportsV1Routes } from '../v1/reports.v1.routes.mjs';
+import { registerIntegrationV1Routes } from '../v1/integration.v1.routes.mjs';
 
 /**
  * Kiến trúc SOA: mỗi microservice chỉ đăng ký nhóm route của mình.
@@ -25,7 +26,7 @@ import { registerReportsV1Routes } from '../v1/reports.v1.routes.mjs';
  *   inventory    :5003  tồn kho, phiếu nhập, nháp phiếu nhập, chuyển kho, huỷ hàng hết hạn
  *   order        :5004  đơn hàng
  *   loyalty      :5005  khách hàng thân thiết (chưa triển khai)
- *   integration  :5006  hoá đơn điện tử / SOAP (chưa triển khai)
+ *   integration  :5006  hoá đơn điện tử / SOAP (giả lập theo mẫu đặc tả)
  *   report       :5007  dashboard, doanh thu, top sản phẩm (chỉ đọc)
  * Cổng đọc từ src/config.mjs; API Gateway (gateway/server.mjs) định tuyến tới đây.
  */
@@ -43,7 +44,7 @@ export const SERVICE_ROUTE_GROUPS = {
   inventory: [registerInventoryRoutes, registerTransferRoutes, registerPurchaseDraftRoutes, registerInventoryV1Routes],
   order: [registerOrderRoutes, registerOrderV1Routes],
   loyalty: [registerLoyaltyV1Routes],
-  integration: [],
+  integration: [registerIntegrationV1Routes],
   report: [registerDashboardRoutes, registerReportsV1Routes],
 };
 
@@ -176,4 +177,7 @@ export const ENDPOINTS = [
   'GET    /api/v1/reports/revenue',
   'GET    /api/v1/reports/top-products',
   'GET    /api/v1/reports/stores-comparison',
+  'GET    /soap/invoice?wsdl',
+  'POST   /soap/invoice',
+  'GET    /api/v1/integrations/invoices/logs',
 ];
