@@ -15,6 +15,8 @@ import { CategoriesPage } from './features/inventory/CategoriesPage';
 import { TransfersPage } from './features/inventory/TransfersPage';
 import { AlertsPage } from './features/inventory/AlertsPage';
 import { AuditsPage } from './features/inventory/AuditsPage';
+import { ExpiredDisposalsPage } from './features/inventory/ExpiredDisposalsPage';
+import { ImportsPage } from './features/inventory/ImportsPage';
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
@@ -142,6 +144,22 @@ export const App: React.FC = () => (
           element={
             <RequireRole roles={['ADMIN', 'MANAGER']}>
               <AuditsPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="/catalog-inventory/expired-disposals"
+          element={
+            <RequireRole roles={['ADMIN', 'MANAGER']}>
+              <ExpiredDisposalsPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="/catalog-inventory/imports"
+          element={
+            <RequireRole roles={['ADMIN', 'MANAGER']}>
+              <ImportsPage />
             </RequireRole>
           }
         />

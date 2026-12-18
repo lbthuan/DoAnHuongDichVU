@@ -5,9 +5,11 @@ import { useAuth } from '../../context/AuthContext';
 import {
   createProduct,
   deleteProduct,
+  getProductImage,
   listCategories,
   listProducts,
   updateProduct,
+  updateProductPrice,
   updateProductStatus,
   type Category,
   type Product,
@@ -72,6 +74,8 @@ export const ProductsPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [togglingSku, setTogglingSku] = useState<string | null>(null);
   const [deletingSku, setDeletingSku] = useState<string | null>(null);
+  const [priceUpdatingSku, setPriceUpdatingSku] = useState<string | null>(null);
+  const [productImages, setProductImages] = useState<Record<string, string | null>>({});
 
   const loadCategories = useCallback(async () => {
     try {
@@ -115,6 +119,23 @@ export const ProductsPage: React.FC = () => {
     // Chỉ tải lại khi bộ lọc thay đổi; đổi trang dùng loadProducts trực tiếp.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keyword, categoryFilter, statusFilter]);
+
+  // Tải ảnh thumbnail cho từng sản phẩm khi danh sách đã có
+  useEffect(() => {
+    if (products.length === 0) return;
+    const loaded: Record<string, string | null> = {};
+    (async () => {
+      for (const product of products) {
+        try {
+          loaded[product.sku] = await getProductImage(product.sku);
+        } catch {
+          loaded[product.sku] = null;
+        }
+        setProductImages(loaded);
+      }
+      setProductImages(loaded);
+    })();
+  }, [products]);
 
   const resetForm = () => {
     setEditingSku(null);
@@ -254,6 +275,44 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
+  const handleUpdatePrice = async (product: Product) => {
+    setNotice(null);
+    setLoadError(null);
+    const currentPrice = product.price;
+    const newPrice = window.prompt(
+      `Cập nhật giá bán cho "${product.name}" (${product.sku}):`,
+      String(currentPrice)
+    );
+    if (newPrice === null) return;
+    const priceNum = Number(newPrice);
+    if (newPrice.trim() === '' || Number.isNaN(priceNum) || priceNum < 0) {
+      setLoadError('Giá bán phải là số không âm.');
+      return;
+    }
+
+    if (priceNum === currentPrice) {
+      setNotice('Giá không đổi, không cần cập nhật.');
+      return;
+    }
+
+    setPriceUpdatingSku(product.sku);
+    try {
+      await updateProductPrice(product.sku, priceNum);
+      setNotice(`Đã cập nhật giá "${product.name}" thành ${formatMoney(priceNum)}.`);
+      try {
+        const image = await getProductImage(product.sku);
+        setProductImages((prev) => ({ ...prev, [product.sku]: image }));
+      } catch {
+        // Ảnh không quan trọng; bỏ qua lỗi.
+      }
+      await loadProducts(page);
+    } catch (err) {
+      setLoadError(errorText(err));
+    } finally {
+      setPriceUpdatingSku(null);
+    }
+  };
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
@@ -305,6 +364,11 @@ export const ProductsPage: React.FC = () => {
         </div>
 
         {notice && <div className="admin-banner success">{notice}</div>}
+        {priceUpdatingSku && (
+          <div className="admin-banner">
+            Cập nhật giá sản phẩm "{productImages[priceUpdatingSku] ?? priceUpdatingSku}"...
+          </div>
+        )}
         {loadError && <div className="admin-banner error">{loadError}</div>}
 
         <div className="admin-card">
@@ -481,6 +545,7 @@ export const ProductsPage: React.FC = () => {
                   <tr>
                     <th>SKU</th>
                     <th>Tên sản phẩm</th>
+                    <th>Hình</th>
                     <th>Danh mục</th>
                     <th>Đơn vị</th>
                     <th>Giá bán</th>
@@ -497,6 +562,17 @@ export const ProductsPage: React.FC = () => {
                       <td>{product.name}</td>
                       <td>{product.category}</td>
                       <td>{product.unit}</td>
+                                            <td>
+                        {productImages[product.sku] ? (
+                          <img
+                            src={productImages[product.sku]!}
+                            alt={product.name}
+                            className="product-thumb"
+                          />
+                        ) : (
+                          <span className="admin-muted">Không có ảnh</span>
+                        )}
+                      </td>
                       <td>{formatMoney(product.price)}</td>
                       <td>{formatMoney(product.costPrice)}</td>
                       <td>{product.minThreshold}</td>
@@ -544,6 +620,14 @@ export const ProductsPage: React.FC = () => {
                             disabled={deletingSku === product.sku || saving}
                           >
                             {deletingSku === product.sku ? 'Đang xoá...' : 'Xoá'}
+                          </button>
+                          <button
+                            className="admin-btn small secondary"
+                            type="button"
+                            onClick={() => void handleUpdatePrice(product)}
+                            disabled={priceUpdatingSku === product.sku || saving}
+                          >
+                            {priceUpdatingSku === product.sku ? 'Đang lưu...' : 'Cập nhật giá'}
                           </button>
                         </div>
                       </td>
