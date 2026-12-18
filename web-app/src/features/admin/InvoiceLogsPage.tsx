@@ -136,6 +136,12 @@ export const InvoiceLogsPage: React.FC = () => {
             <Link className="admin-link" to="/catalog-inventory/audits">
               Kiểm kê
             </Link>
+            <Link className="admin-link" to="/admin/users">
+              Người dùng
+            </Link>
+            <Link className="admin-link" to="/notifications">
+              Thông báo
+            </Link>
             <Link className="admin-link" to="/pos">
               ← Về quầy bán hàng
             </Link>

@@ -8,6 +8,8 @@ import { StoresPage } from './features/admin/StoresPage';
 import { PromotionsPage } from './features/admin/PromotionsPage';
 import { ReportsPage } from './features/admin/ReportsPage';
 import { InvoiceLogsPage } from './features/admin/InvoiceLogsPage';
+import { UsersPage } from './features/admin/UsersPage';
+import { NotificationsPage } from './features/pos/NotificationsPage';
 import { ProductsPage } from './features/inventory/ProductsPage';
 import { CategoriesPage } from './features/inventory/CategoriesPage';
 import { TransfersPage } from './features/inventory/TransfersPage';
@@ -76,6 +78,22 @@ export const App: React.FC = () => (
             <RequireRole roles={['ADMIN', 'MANAGER']}>
               <ReportsPage />
             </RequireRole>
+          }
+        />
+        <Route
+          path="/admin/users"
+          element={
+            <RequireRole roles={['ADMIN', 'MANAGER']}>
+              <UsersPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="/notifications"
+          element={
+            <RequireAuth>
+              <NotificationsPage />
+            </RequireAuth>
           }
         />
         <Route

@@ -286,6 +286,12 @@ export const PromotionsPage: React.FC = () => {
             <Link className="admin-link" to="/admin/invoice-logs">
               Log hoá đơn
             </Link>
+            <Link className="admin-link" to="/admin/users">
+              Người dùng
+            </Link>
+            <Link className="admin-link" to="/notifications">
+              Thông báo
+            </Link>
             <Link className="admin-link" to="/pos">
               ← Về quầy bán hàng
             </Link>

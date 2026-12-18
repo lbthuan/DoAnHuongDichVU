@@ -208,6 +208,50 @@
   padding: 12px 0;
 }
 
+.notification-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notification-item {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.notification-item.unread {
+  border-color: var(--primary);
+}
+
+.notification-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.notification-title {
+  font-weight: 600;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.notification-message {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 4px;
+}
+
+.notification-time {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 6px;
+}
+
 .invoice-xml {
   margin: 0 0 12px;
   padding: 12px;
