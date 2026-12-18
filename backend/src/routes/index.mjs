@@ -18,6 +18,7 @@ import { registerStaffV1Routes } from '../v1/staff.v1.routes.mjs';
 import { registerUsersV1Routes } from '../v1/users.v1.routes.mjs';
 import { registerReportsV1Routes } from '../v1/reports.v1.routes.mjs';
 import { registerIntegrationV1Routes } from '../v1/integration.v1.routes.mjs';
+import { registerNotificationsV1Routes } from '../v1/notifications.v1.routes.mjs';
 
 /**
  * Kiến trúc SOA: mỗi microservice chỉ đăng ký nhóm route của mình.
@@ -39,6 +40,7 @@ export const SERVICE_ROUTE_GROUPS = {
     registerStoresV1Routes,
     registerStaffV1Routes,
     registerUsersV1Routes,
+    registerNotificationsV1Routes,
   ],
   catalog: [registerCatalogRoutes, registerCatalogV1Routes, registerCategoriesV1Routes],
   inventory: [registerInventoryRoutes, registerTransferRoutes, registerPurchaseDraftRoutes, registerInventoryV1Routes],
@@ -146,10 +148,22 @@ export const ENDPOINTS = [
   'POST   /api/v1/inventories/transfers/:id/reject',
   'GET    /api/v1/inventories/transfers/:id',
   'POST   /api/v1/inventories/transfers/:id/receive',
+  'POST   /api/v1/inventories/transfers/:id/report-shortage',
+  'POST   /api/v1/inventories/transfers/:id/cancel',
+  'GET    /api/v1/inventories/expiry-lots',
+  'GET    /api/v1/inventories/expired-disposals',
+  'POST   /api/v1/inventories/expired-disposals',
+  'GET    /api/v1/inventories/expired-disposals/:id/evidence',
+  'GET    /api/v1/inventories/expired-disposal-drafts',
+  'PUT    /api/v1/inventories/expired-disposal-drafts/:id',
+  'DELETE /api/v1/inventories/expired-disposal-drafts/:id',
   'GET    /api/v1/inventories/imports',
   'GET    /api/v1/inventories/imports/:id',
   'POST   /api/v1/inventories/imports',
   'POST   /api/v1/inventories/imports/:id/confirm',
+  'GET    /api/v1/inventories/purchase-drafts',
+  'PUT    /api/v1/inventories/purchase-drafts/:id',
+  'DELETE /api/v1/inventories/purchase-drafts/:id',
   'GET    /api/v1/inventories/audits',
   'GET    /api/v1/inventories/audits/:id',
   'POST   /api/v1/inventories/audits',
@@ -181,4 +195,8 @@ export const ENDPOINTS = [
   'POST   /soap/invoice',
   'GET    /api/v1/integrations/invoices/logs',
   'GET    /api/v1/integrations/invoices/logs/:id',
+  'GET    /api/v1/notifications',
+  'PATCH  /api/v1/notifications/:id/read',
+  'PATCH  /api/v1/notifications/read-all',
+  'DELETE /api/v1/notifications',
 ];

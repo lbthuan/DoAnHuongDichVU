@@ -43,6 +43,7 @@ const V1_ROUTES = [
   { prefix: '/api/v1/stores', service: 'identity' },
   { prefix: '/api/v1/staff', service: 'identity' },
   { prefix: '/api/v1/users', service: 'identity' },
+  { prefix: '/api/v1/notifications', service: 'identity' },
   { prefix: '/api/v1/reports', service: 'report' },
 ];
 
