@@ -7,6 +7,7 @@ import { ReceiptPage } from './features/pos/ReceiptPage';
 import { StoresPage } from './features/admin/StoresPage';
 import { PromotionsPage } from './features/admin/PromotionsPage';
 import { ReportsPage } from './features/admin/ReportsPage';
+import { InvoiceLogsPage } from './features/admin/InvoiceLogsPage';
 import { ProductsPage } from './features/inventory/ProductsPage';
 import { CategoriesPage } from './features/inventory/CategoriesPage';
 import { TransfersPage } from './features/inventory/TransfersPage';
@@ -74,6 +75,14 @@ export const App: React.FC = () => (
           element={
             <RequireRole roles={['ADMIN', 'MANAGER']}>
               <ReportsPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="/admin/invoice-logs"
+          element={
+            <RequireRole roles={['ADMIN']}>
+              <InvoiceLogsPage />
             </RequireRole>
           }
         />

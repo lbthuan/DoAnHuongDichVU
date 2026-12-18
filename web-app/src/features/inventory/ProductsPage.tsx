@@ -4,6 +4,7 @@ import { ApiClientError } from '../../services/apiClient';
 import { useAuth } from '../../context/AuthContext';
 import {
   createProduct,
+  deleteProduct,
   listCategories,
   listProducts,
   updateProduct,
@@ -70,6 +71,7 @@ export const ProductsPage: React.FC = () => {
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [togglingSku, setTogglingSku] = useState<string | null>(null);
+  const [deletingSku, setDeletingSku] = useState<string | null>(null);
 
   const loadCategories = useCallback(async () => {
     try {
@@ -230,6 +232,28 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
+  const handleDelete = async (product: Product) => {
+    setNotice(null);
+    setLoadError(null);
+    const ok = window.confirm(
+      `Bạn có chắc muốn xoá sản phẩm "${product.name}" (${product.sku})? Chỉ xoá được khi sản phẩm chưa có tồn kho, đơn hàng hay phiếu kho.`
+    );
+    if (!ok) return;
+
+    setDeletingSku(product.sku);
+    try {
+      await deleteProduct(product.sku);
+      setNotice(`Đã xoá sản phẩm "${product.name}".`);
+      if (editingSku === product.sku) resetForm();
+      const nextPage = products.length === 1 && page > 1 ? page - 1 : page;
+      await loadProducts(nextPage);
+    } catch (err) {
+      setLoadError(errorText(err));
+    } finally {
+      setDeletingSku(null);
+    }
+  };
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
@@ -261,6 +285,9 @@ export const ProductsPage: React.FC = () => {
             </Link>
             <Link className="admin-link" to="/catalog-inventory/audits">
               Kiểm kê
+            </Link>
+            <Link className="admin-link" to="/admin/invoice-logs">
+              Log hoá đơn
             </Link>
             <Link className="admin-link" to="/pos">
               ← Về quầy bán hàng
@@ -503,6 +530,14 @@ export const ProductsPage: React.FC = () => {
                               : product.status === 'ACTIVE'
                                 ? 'Ngừng bán'
                                 : 'Bán lại'}
+                          </button>
+                          <button
+                            className="admin-btn small danger"
+                            type="button"
+                            onClick={() => void handleDelete(product)}
+                            disabled={deletingSku === product.sku || saving}
+                          >
+                            {deletingSku === product.sku ? 'Đang xoá...' : 'Xoá'}
                           </button>
                         </div>
                       </td>

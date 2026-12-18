@@ -119,6 +119,12 @@ export const updateProductStatus = async (
   return res.data;
 };
 
+export const deleteProduct = async (sku: string): Promise<void> => {
+  await requestV1(`/api/v1/products/${encodeURIComponent(sku)}`, {
+    method: 'DELETE',
+  });
+};
+
 export const listCategories = async (
   keyword = ''
 ): Promise<{ items: Category[]; total: number }> => {

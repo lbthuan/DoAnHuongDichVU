@@ -142,6 +142,9 @@ export const CategoriesPage: React.FC = () => {
             <Link className="admin-link" to="/catalog-inventory/audits">
               Kiểm kê
             </Link>
+            <Link className="admin-link" to="/admin/invoice-logs">
+              Log hoá đơn
+            </Link>
             <Link className="admin-link" to="/pos">
               ← Về quầy bán hàng
             </Link>

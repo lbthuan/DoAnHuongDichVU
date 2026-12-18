@@ -297,6 +297,9 @@ export const AuditsPage: React.FC = () => {
             <Link className="admin-link" to="/catalog-inventory/alerts">
               Cảnh báo tồn
             </Link>
+            <Link className="admin-link" to="/admin/invoice-logs">
+              Log hoá đơn
+            </Link>
             <Link className="admin-link" to="/pos">
               ← Về quầy bán hàng
             </Link>
