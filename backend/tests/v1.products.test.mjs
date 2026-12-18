@@ -4,6 +4,8 @@ import { AppError } from '../src/utils/errors.mjs';
 import { findByBarcode } from '../src/services/inventory.service.mjs';
 import {
   createProductV1,
+  deleteProductV1,
+  replaceProductV1,
   updateProductStatusV1,
   updateProductV1,
   validateNewProduct,
@@ -143,6 +145,12 @@ const createMemoryDb = () => {
         const row = findSku(sku);
         if (!row) return { changes: 0 };
         row.price = price;
+        return { changes: 1 };
+      }
+      if (sql.startsWith('DELETE FROM products WHERE sku = ?')) {
+        const index = rows.findIndex((row) => row.sku === params[0]);
+        if (index < 0) return { changes: 0 };
+        rows.splice(index, 1);
         return { changes: 1 };
       }
       return { changes: 0 };
@@ -309,8 +317,61 @@ test('M8: sửa sản phẩm trùng barcode với sản phẩm khác bị chặn
   assert.equal(same.data.barcode, '8934683014011');
 });
 
-test('M6: findByBarcode không trả sản phẩm INACTIVE (BR-CT-02)', async () => {
+test('PUT /api/v1/products/:productId: sửa sản phẩm, chặn đổi SKU và SKU không tồn tại', async () => {
   const db = createMemoryDb();
+  const updated = await replaceProductV1(db, ADMIN, 'SP-001', {
+    sku: 'SP-001',
+    name: 'Nước suối Aquafina 500ml (mới)',
+    category: 'Đồ uống',
+    unit: 'chai',
+    price: 9500,
+    minThreshold: 12,
+  });
+  assert.equal(updated.data.productId, 'SP-001');
+  assert.equal(updated.data.name, 'Nước suối Aquafina 500ml (mới)');
+  assert.equal(updated.data.price, 9500);
+
+  await assert.rejects(
+    () =>
+      replaceProductV1(db, ADMIN, 'SP-001', {
+        sku: 'SP-999',
+        name: 'A',
+        category: 'B',
+        unit: 'C',
+      }),
+    (err) => err instanceof AppError && err.status === 400 && !!err.fields?.sku
+  );
+  await assert.rejects(
+    () => replaceProductV1(db, ADMIN, 'SP-404', { name: 'A', category: 'B', unit: 'C' }),
+    (err) => err instanceof AppError && err.status === 404
+  );
+});
+
+test('DELETE /api/v1/products/:productId: xoá khi trống dữ liệu, chặn 409 khi còn dữ liệu', async () => {
+  const db = createMemoryDb();
+  const deleted = await deleteProductV1(db, ADMIN, 'SP-001');
+  assert.equal(deleted.data.deleted, true);
+  assert.equal(db.rows.length, 0);
+
+  await assert.rejects(
+    () => deleteProductV1(db, ADMIN, 'SP-001'),
+    (err) => err instanceof AppError && err.status === 404
+  );
+
+  const blockedDb = createMemoryDb();
+  const baseGet = blockedDb.get.bind(blockedDb);
+  blockedDb.get = async (sql, ...params) => {
+    if (sql.includes('FROM inventory WHERE sku = ?')) return { total: 2 };
+    return baseGet(sql, ...params);
+  };
+  await assert.rejects(
+    () => deleteProductV1(blockedDb, ADMIN, 'SP-001'),
+    (err) => err instanceof AppError && err.status === 409 && err.code === 'PRODUCT_HAS_DATA'
+  );
+  assert.equal(blockedDb.rows.length, 1);
+});
+
+test('M6: findByBarcode không trả sản phẩm INACTIVE (BR-CT-02)', async () => {  const db = createMemoryDb();
   const found = await findByBarcode(db, ADMIN, '8934683014011');
   assert.equal(found.data.sku, 'SP-001');
 

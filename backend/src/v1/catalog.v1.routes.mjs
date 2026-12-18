@@ -270,6 +270,82 @@ export const updateProductV1 = async (db, auth, sku, body = {}) => {
   return { data: mapProductV1(row) };
 };
 
+/** Bảng có dữ liệu tham chiếu tới sản phẩm — dùng để chặn xoá cứng. */
+export const PRODUCT_RELATED_QUERIES = [
+  ['inventory', 'SELECT COUNT(*) AS total FROM inventory WHERE sku = ?'],
+  ['order_items', 'SELECT COUNT(*) AS total FROM order_items WHERE sku = ?'],
+  [
+    'stock_transfer_items',
+    `SELECT COUNT(*) AS total FROM stock_transfer_items sti
+     LEFT JOIN inventory i ON i.id = sti.item_id
+     WHERE sti.item_id = ? OR i.sku = ?`,
+  ],
+  [
+    'stock_transfer_shortage_lines',
+    `SELECT COUNT(*) AS total FROM stock_transfer_shortage_lines s
+     LEFT JOIN inventory i ON i.id = s.item_id
+     WHERE s.item_id = ? OR i.sku = ?`,
+  ],
+  ['inventory_lots', 'SELECT COUNT(*) AS total FROM inventory_lots WHERE sku = ?'],
+  ['expired_disposals', 'SELECT COUNT(*) AS total FROM expired_disposals WHERE sku = ?'],
+  ['expired_disposal_drafts', 'SELECT COUNT(*) AS total FROM expired_disposal_drafts WHERE sku = ?'],
+  ['stock_audit_items', 'SELECT COUNT(*) AS total FROM stock_audit_items WHERE sku = ?'],
+];
+
+/** Đếm dữ liệu đang tham chiếu tới sản phẩm (tồn kho, đơn, phiếu kho...). */
+export const countProductRelatedData = async (db, sku) => {
+  let total = 0;
+  for (const [, sql] of PRODUCT_RELATED_QUERIES) {
+    const params = sql.includes('OR') ? [sku, sku] : [sku];
+    const row = await db.get(sql, ...params);
+    total += Number(row?.total ?? 0);
+  }
+  return total;
+};
+
+/** PUT /api/v1/products/:productId — sửa toàn bộ thông tin sản phẩm, không đổi SKU. */
+export const replaceProductV1 = async (db, auth, productId, body = {}) => {
+  const productSku = asText(productId);
+  if (!productSku) throw badRequest('Thiếu mã sản phẩm.');
+  const bodySku = asText(body.sku);
+  if (bodySku && bodySku !== productSku) {
+    throw badRequest('Không đổi được mã SKU.', {
+      sku: 'Mã SKU không được đổi khi cập nhật sản phẩm.',
+    });
+  }
+  return updateProductV1(db, auth, productSku, body);
+};
+
+/** DELETE /api/v1/products/:productId — xoá cứng khi chưa có dữ liệu tham chiếu; còn dữ liệu thì 409. */
+export const deleteProductV1 = async (db, _auth, productId) => {
+  const productSku = asText(productId);
+  if (!productSku) throw badRequest('Thiếu mã sản phẩm.');
+
+  const existing = await db.get('SELECT sku FROM products WHERE sku = ?', productSku);
+  if (!existing) throw notFound('Không tìm thấy sản phẩm.');
+
+  const related = await countProductRelatedData(db, productSku);
+  if (related > 0) {
+    throw conflict(
+      'PRODUCT_HAS_DATA',
+      'Sản phẩm còn dữ liệu liên quan (tồn kho, đơn hàng, phiếu kho...), không thể xoá. Hãy dùng PATCH /api/v1/products/:sku/status để ngừng bán.'
+    );
+  }
+
+  try {
+    await db.run('DELETE FROM products WHERE sku = ?', productSku);
+  } catch (error) {
+    if (error?.number === 547) {
+      throw conflict(
+        'PRODUCT_HAS_DATA',
+        'Sản phẩm còn dữ liệu liên quan, không thể xoá.'
+      );
+    }
+    throw error;
+  }
+  return { data: { productId: productSku, deleted: true } };
+};
+
 /** M6: PATCH /api/v1/products/:sku/status — ngừng bán / bán lại. */
 export const updateProductStatusV1 = async (db, _auth, sku, body = {}) => {
   const productSku = asText(sku);
@@ -418,6 +494,21 @@ export const registerCatalogV1Routes = (router) => {
       return { data: mapProductV1(row) };
     },
     { permission: null }
+  );
+
+  // PUT /api/v1/products/:productId — sửa toàn bộ thông tin sản phẩm (M8)
+  router.put(
+    '/api/v1/products/:productId',
+    async ({ db, auth, params, req }) =>
+      replaceProductV1(db, auth, params.productId, await readJsonBody(req)),
+    { permission: 'products' }
+  );
+
+  // DELETE /api/v1/products/:productId — xoá sản phẩm khi chưa có dữ liệu tham chiếu
+  router.delete(
+    '/api/v1/products/:productId',
+    async ({ db, auth, params }) => deleteProductV1(db, auth, params.productId),
+    { permission: 'products' }
   );
 
   // INTERNAL: POST /internal/products/batch — Order Service lấy giá bán chuẩn tại thời điểm thanh toán (BR-OD-02)

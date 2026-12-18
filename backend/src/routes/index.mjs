@@ -14,6 +14,8 @@ import { registerInventoryV1Routes } from '../v1/inventory.v1.routes.mjs';
 import { registerOrderV1Routes } from '../v1/orders.v1.routes.mjs';
 import { registerLoyaltyV1Routes } from '../v1/loyalty.v1.routes.mjs';
 import { registerStoresV1Routes } from '../v1/stores.v1.routes.mjs';
+import { registerStaffV1Routes } from '../v1/staff.v1.routes.mjs';
+import { registerUsersV1Routes } from '../v1/users.v1.routes.mjs';
 import { registerReportsV1Routes } from '../v1/reports.v1.routes.mjs';
 
 /**
@@ -28,7 +30,15 @@ import { registerReportsV1Routes } from '../v1/reports.v1.routes.mjs';
  * Cổng đọc từ src/config.mjs; API Gateway (gateway/server.mjs) định tuyến tới đây.
  */
 export const SERVICE_ROUTE_GROUPS = {
-  identity: [registerAuthRoutes, registerStaffRoutes, registerNotificationRoutes, registerAuthV1Routes, registerStoresV1Routes],
+  identity: [
+    registerAuthRoutes,
+    registerStaffRoutes,
+    registerNotificationRoutes,
+    registerAuthV1Routes,
+    registerStoresV1Routes,
+    registerStaffV1Routes,
+    registerUsersV1Routes,
+  ],
   catalog: [registerCatalogRoutes, registerCatalogV1Routes, registerCategoriesV1Routes],
   inventory: [registerInventoryRoutes, registerTransferRoutes, registerPurchaseDraftRoutes, registerInventoryV1Routes],
   order: [registerOrderRoutes, registerOrderV1Routes],
@@ -98,24 +108,47 @@ export const ENDPOINTS = [
   'POST   /api/v1/auth/refresh',
   'POST   /api/v1/auth/heartbeat',
   'GET    /api/v1/auth/me',
+  'GET    /api/v1/users',
+  'GET    /api/v1/users/:id',
+  'POST   /api/v1/users',
+  'PATCH  /api/v1/users/:id',
+  'PATCH  /api/v1/users/:id/permissions',
+  'POST   /api/v1/users/:id/lock',
+  'POST   /api/v1/users/:id/unlock',
+  'POST   /api/v1/users/:id/reset-password',
+  'DELETE /api/v1/users/:id',
   'GET    /api/v1/stores',
+  'GET    /api/v1/stores/:storeId',
+  'GET    /api/v1/stores/:storeId/staff',
+  'GET    /api/v1/staff/on-duty',
   'POST   /api/v1/stores',
   'PUT    /api/v1/stores/:id',
   'DELETE /api/v1/stores/:id',
   'GET    /api/v1/categories',
+  'GET    /api/v1/categories/:id',
   'POST   /api/v1/categories',
   'PUT    /api/v1/categories/:id',
   'DELETE /api/v1/categories/:id',
   'GET    /api/v1/products',
   'POST   /api/v1/products',
+  'PATCH  /api/v1/products/:sku',
   'PATCH  /api/v1/products/:sku/status',
+  'PUT    /api/v1/products/:productId',
+  'DELETE /api/v1/products/:productId',
   'GET    /api/v1/products/barcode/:barcode',
   'GET    /api/v1/products/:productId',
   'GET    /api/v1/inventories',
   'GET    /api/v1/inventories/alerts',
   'GET    /api/v1/inventories/transfers',
+  'POST   /api/v1/inventories/transfers',
   'POST   /api/v1/inventories/transfers/:id/approve',
   'POST   /api/v1/inventories/transfers/:id/reject',
+  'GET    /api/v1/inventories/transfers/:id',
+  'POST   /api/v1/inventories/transfers/:id/receive',
+  'GET    /api/v1/inventories/imports',
+  'GET    /api/v1/inventories/imports/:id',
+  'POST   /api/v1/inventories/imports',
+  'POST   /api/v1/inventories/imports/:id/confirm',
   'GET    /api/v1/inventories/audits',
   'GET    /api/v1/inventories/audits/:id',
   'POST   /api/v1/inventories/audits',

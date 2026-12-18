@@ -41,9 +41,10 @@ const V1_ROUTES = [
   { prefix: '/api/v1/orders', service: 'order' },
   { prefix: '/api/v1/loyalty', service: 'loyalty' },
   { prefix: '/api/v1/stores', service: 'identity' },
+  { prefix: '/api/v1/staff', service: 'identity' },
+  { prefix: '/api/v1/users', service: 'identity' },
   { prefix: '/api/v1/reports', service: 'report' },
 ];
-
 const matchesPrefix = (pathname, prefix) =>
   pathname === prefix || pathname.startsWith(`${prefix}/`);
 

@@ -9,6 +9,7 @@ import {
   assertCanWrite,
   canAccessBranch,
   effectiveBranchId,
+  isSystemAdmin,
 } from '../middleware/auth.mjs';
 import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import {
@@ -46,6 +47,20 @@ export const list = async (db, auth, query) => {
   });
   // Giá nhập của từng lần nhập không phải dữ liệu mật: mọi tài khoản đều xem được.
   return { data };
+};
+
+/** Chi tiết một phiếu chuyển kho: Admin hoặc chi nhánh gửi/nhận. */
+export const getById = async (db, auth, transferId) => {
+  const note = await getTransfer(db, transferId);
+  if (!note) throw notFound('Không tìm thấy phiếu kho.');
+  if (
+    !isSystemAdmin(auth) &&
+    !canAccessBranch(auth, note.fromBranchId) &&
+    !canAccessBranch(auth, note.toBranchId)
+  ) {
+    throw forbidden('Bạn không có quyền xem phiếu này.');
+  }
+  return { data: note };
 };
 
 export const create = async (db, auth, body) => {

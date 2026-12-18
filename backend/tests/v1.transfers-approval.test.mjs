@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRouter } from '../src/http/router.mjs';
-import { approve, receive, reject } from '../src/services/transfers.service.mjs';
+import { approve, getById, receive, reject } from '../src/services/transfers.service.mjs';
 import { registerInventoryV1Routes } from '../src/v1/inventory.v1.routes.mjs';
 
 const manager = (branchId) => ({
@@ -337,6 +337,8 @@ test('M12: route v1 approve / reject / danh sách phiếu có quyền inventory'
   assert.ok(list.includes('GET /api/v1/inventories/transfers'));
   assert.ok(list.includes('POST /api/v1/inventories/transfers/:id/approve'));
   assert.ok(list.includes('POST /api/v1/inventories/transfers/:id/reject'));
+  assert.ok(list.includes('GET /api/v1/inventories/transfers/:id'));
+  assert.ok(list.includes('POST /api/v1/inventories/transfers/:id/receive'));
 
   for (const path of [
     '/api/v1/inventories/transfers',
@@ -348,4 +350,37 @@ test('M12: route v1 approve / reject / danh sách phiếu có quyền inventory'
     assert.equal(matched.route.permission, 'inventory');
     assert.equal(matched.params?.id, path.endsWith('/transfers') ? undefined : 't1');
   }
+
+  for (const [method, path] of [
+    ['GET', '/api/v1/inventories/transfers/t1'],
+    ['POST', '/api/v1/inventories/transfers/t1/receive'],
+  ]) {
+    const matched = router.match(method, path);
+    assert.equal(matched.route.permission, 'inventory');
+    assert.equal(matched.params?.id, 't1');
+  }
+});
+
+test('M12: chi tiết phiếu chuyển kho — Admin hoặc chi nhánh gửi/nhận xem được, chi nhánh khác 403, thiếu 404', async () => {
+  currentDb = createTxDb({ status: 'APPROVED' });
+  const admin = { role: 'ADMIN', staffId: null };
+
+  const bySender = await getById(currentDb, MANAGER_FROM, 't1');
+  assert.equal(bySender.data.id, 't1');
+  assert.equal(bySender.data.status, 'APPROVED');
+
+  const byReceiver = await getById(currentDb, MANAGER_TO, 't1');
+  assert.equal(byReceiver.data.id, 't1');
+
+  const byAdmin = await getById(currentDb, admin, 't1');
+  assert.equal(byAdmin.data.id, 't1');
+
+  await assert.rejects(
+    getById(currentDb, manager('B3'), 't1'),
+    (err) => err.status === 403
+  );
+  await assert.rejects(
+    getById(currentDb, MANAGER_FROM, 'khong-co'),
+    (err) => err.status === 404
+  );
 });

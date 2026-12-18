@@ -9,7 +9,7 @@
  * (id, name, address, is_main_branch); chặn xoá khi còn dữ liệu liên quan; không cho xoá chi nhánh chính.
  */
 import { readJsonBody } from '../http/respond.mjs';
-import { isSystemAdmin } from '../middleware/auth.mjs';
+import { canAccessBranch, isSystemAdmin } from '../middleware/auth.mjs';
 import { badRequest, conflict, forbidden, hasFields, notFound } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
 
@@ -112,6 +112,15 @@ export const listStores = async (db, auth) => {
   return { data: rows.map(mapStore), meta: { total: rows.length } };
 };
 
+/** Chi tiết một chi nhánh: Admin xem mọi chi nhánh; Manager/Staff chỉ chi nhánh được phân công. */
+export const getStoreById = async (db, auth, id) => {
+  const row = await findStoreRow(db, id);
+  if (!isSystemAdmin(auth) && !canAccessBranch(auth, row.id)) {
+    throw forbidden('Bạn chỉ xem được chi nhánh của mình.');
+  }
+  return { data: mapStore(row) };
+};
+
 export const createStore = async (db, auth, body = {}) => {
   requireSystemAdmin(auth);
   const input = validateStoreInput(body);
@@ -191,6 +200,13 @@ export const registerStoresV1Routes = (router) => {
   router.post(
     '/api/v1/stores',
     async ({ db, auth, req }) => createStore(db, auth, await readJsonBody(req)),
+    { permission: null }
+  );
+
+  // GET /api/v1/stores/:storeId
+  router.get(
+    '/api/v1/stores/:storeId',
+    async ({ db, auth, params }) => getStoreById(db, auth, params.storeId),
     { permission: null }
   );
 

@@ -7,6 +7,7 @@ import {
 import {
   createCategoryV1,
   deleteCategoryV1,
+  getCategoryV1,
   listCategoriesV1,
   updateCategoryV1,
 } from '../src/v1/categories.v1.routes.mjs';
@@ -115,6 +116,26 @@ test('M7: danh sách danh mục trả số sản phẩm, sắp xếp theo tên',
       ['Bánh kẹo', 1],
       ['Đồ uống', 1],
     ]
+  );
+});
+
+test('M7: chi tiết danh mục — trả đúng tên + số sản phẩm, 404 khi thiếu, 403 khi thiếu quyền', async () => {
+  const db = createMemoryDb();
+  const result = await getCategoryV1(db, ADMIN, 'cat-1');
+  assert.deepEqual(result.data, {
+    id: 'cat-1',
+    categoryId: 'cat-1',
+    name: 'Đồ uống',
+    productCount: 1,
+  });
+
+  await assert.rejects(
+    () => getCategoryV1(db, ADMIN, 'cat-404'),
+    (err) => err instanceof AppError && err.status === 404
+  );
+  await assert.rejects(
+    () => getCategoryV1(db, STAFF_NO_PRODUCTS, 'cat-1'),
+    (err) => err instanceof AppError && err.status === 403
   );
 });
 

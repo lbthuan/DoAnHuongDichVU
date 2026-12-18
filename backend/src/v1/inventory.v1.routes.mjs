@@ -8,11 +8,14 @@
  */
 import { withTransaction } from '../db/connection.mjs';
 import { readJsonBody } from '../http/respond.mjs';
-import { effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';
-import { AppError, badRequest, forbidden } from '../utils/errors.mjs';
+import { canAccessBranch, effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';
+import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import { executeIdempotent, requireIdempotencyKey } from './idempotency.mjs';
 import * as transfersService from '../services/transfers.service.mjs';
 import * as auditsService from '../services/audits.service.mjs';
+import * as inventoryService from '../services/inventory.service.mjs';
+
+const MAX_IMPORT_BODY_BYTES = 15 * 1024 * 1024;
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
 const clampPage = (v) => {
@@ -83,6 +86,39 @@ export const listInventoryAlerts = async (db, auth, query = {}) => {
   );
 
   return { data: rows.map(mapAlertRow), meta: { page, size, total } };
+};
+
+/** Danh sách phiếu nhập (type IMPORT) — bọc transfers.service.list. */
+export const listImportsV1 = (db, auth, query = {}) =>
+  transfersService.list(db, auth, {
+    ...query,
+    type: 'IMPORT',
+    branchId: asText(query.storeId) || asText(query.branchId) || undefined,
+  });
+
+/** Chi tiết phiếu nhập — chỉ trả phiếu IMPORT; phiếu chuyển kho → 404. */
+export const getImportV1 = async (db, auth, importId) => {
+  const note = await transfersService.getById(db, auth, importId);
+  if (note.data.type !== 'IMPORT') {
+    throw notFound('Không tìm thấy phiếu nhập.');
+  }
+  return note;
+};
+
+/**
+ * Xác nhận phiếu nhập đã nhận hàng. Luồng hiện tại tạo phiếu IMPORT ở trạng thái
+ * RECEIVED ngay khi lưu (đã cộng tồn kho), nên thao tác này idempotent: không
+ * cộng tồn lần hai; phiếu không phải RECEIVED → 409.
+ */
+export const confirmImportV1 = async (db, auth, importId) => {
+  const note = await getImportV1(db, auth, importId);
+  if (!canAccessBranch(auth, note.data.toBranchId)) {
+    throw forbidden('Bạn chỉ xác nhận được phiếu nhập của chi nhánh mình.');
+  }
+  if (note.data.status !== 'RECEIVED') {
+    throw new AppError(409, 'IMPORT_NOT_RECEIVED', 'Phiếu nhập chưa ở trạng thái đã nhận hàng.');
+  }
+  return { data: note.data, message: 'Phiếu nhập đã được xác nhận.' };
 };
 
 export const registerInventoryV1Routes = (router) => {
@@ -203,6 +239,61 @@ export const registerInventoryV1Routes = (router) => {
     async ({ db, auth, params, req }) =>
       transfersService.reject(db, auth, params.id, await readJsonBody(req)),
     { permission: 'inventory' }
+  );
+
+  // 5b. GET /api/v1/inventories/transfers/:id (chi tiết phiếu chuyển kho)
+  router.get(
+    '/api/v1/inventories/transfers/:id',
+    ({ db, auth, params }) => transfersService.getById(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 5c. POST /api/v1/inventories/transfers/:id/receive (nhận hàng, chỉ phiếu APPROVED)
+  router.post(
+    '/api/v1/inventories/transfers/:id/receive',
+    ({ db, auth, params }) => transfersService.receive(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 5d. POST /api/v1/inventories/transfers (tạo phiếu chuyển kho, luôn PENDING)
+  router.post(
+    '/api/v1/inventories/transfers',
+    async ({ db, auth, req }) =>
+      transfersService.create(db, auth, await readJsonBody(req)),
+    { permission: 'inventory' }
+  );
+
+  // 5e. GET /api/v1/inventories/imports (danh sách phiếu nhập, chỉ type IMPORT)
+  router.get(
+    '/api/v1/inventories/imports',
+    async ({ db, auth, query }) => listImportsV1(db, auth, query),
+    { permission: 'import' }
+  );
+
+  // 5f. GET /api/v1/inventories/imports/:id (chi tiết phiếu nhập)
+  router.get(
+    '/api/v1/inventories/imports/:id',
+    async ({ db, auth, params }) => getImportV1(db, auth, params.id),
+    { permission: 'import' }
+  );
+
+  // 5g. POST /api/v1/inventories/imports (tạo phiếu nhập, cộng tồn kho ngay)
+  router.post(
+    '/api/v1/inventories/imports',
+    async ({ db, auth, req }) =>
+      inventoryService.purchaseReceipt(
+        db,
+        auth,
+        await readJsonBody(req, MAX_IMPORT_BODY_BYTES)
+      ),
+    { permission: 'import' }
+  );
+
+  // 5h. POST /api/v1/inventories/imports/:id/confirm (xác nhận phiếu nhập, idempotent)
+  router.post(
+    '/api/v1/inventories/imports/:id/confirm',
+    async ({ db, auth, params }) => confirmImportV1(db, auth, params.id),
+    { permission: 'import' }
   );
 
   // 6. GET /api/v1/inventories/audits (M9: danh sách phiếu kiểm kê)

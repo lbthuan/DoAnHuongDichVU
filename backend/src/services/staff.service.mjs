@@ -1,6 +1,11 @@
 /** Service nhân viên: CRUD, phân quyền, khoá/mở khoá, xoá mềm + tài khoản. */
 import { withTransaction } from '../db/connection.mjs';
-import { assertCanWrite, effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';
+import {
+  assertCanWrite,
+  canAccessBranch,
+  effectiveBranchId,
+  isSystemAdmin,
+} from '../middleware/auth.mjs';
 import { AppError, badRequest, hasFields, notFound } from '../utils/errors.mjs';
 import { hashPassword } from '../utils/password.mjs';
 import { newId } from '../utils/ids.mjs';
@@ -69,6 +74,18 @@ const assertManagerMayManageMember = (auth, row, branchIds = [row.branch_id]) =>
 export const list = async (db, auth, query) => ({
   data: await listStaff(db, effectiveBranchId(auth, query.branchId)),
 });
+
+/** Chi tiết một nhân viên: Admin hoặc người thuộc chi nhánh được phân công của nhân viên đó. */
+export const getById = async (db, auth, staffId) => {
+  const row = await findStaffRow(db, staffId);
+  if (!row || row.deleted_at) throw notFound('Không tìm thấy nhân viên.');
+  const branchIds = await getStaffBranchIds(db, staffId);
+  const memberBranches = branchIds.length > 0 ? branchIds : [row.branch_id];
+  if (!isSystemAdmin(auth) && !memberBranches.some((branchId) => canAccessBranch(auth, branchId))) {
+    throw new AppError(403, 'FORBIDDEN', 'Bạn chỉ xem được nhân viên chi nhánh của mình.');
+  }
+  return { data: await findStaff(db, staffId) };
+};
 
 export const create = async (db, auth, body) => {
   const name = asText(body.name);

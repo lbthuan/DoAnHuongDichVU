@@ -1,6 +1,7 @@
 /**
  * Catalog Service v1 — CRUD danh mục sản phẩm (M7, QT-03).
  *   - GET    /api/v1/categories       (danh sách + số sản phẩm, phân trang, lọc keyword)
+ *   - GET    /api/v1/categories/:id   (chi tiết danh mục + số sản phẩm)
  *   - POST   /api/v1/categories       (tạo; chặn trùng tên 409)
  *   - PUT    /api/v1/categories/:id   (đổi tên; đồng bộ products.category)
  *   - DELETE /api/v1/categories/:id   (chặn xoá khi còn sản phẩm, kể cả INACTIVE)
@@ -60,6 +61,15 @@ export const listCategoriesV1 = async (db, _auth, query = {}) => {
     data: rows.map(mapCategoryRow),
     meta: { page, size, total },
   };
+};
+
+export const getCategoryV1 = async (db, auth, id) => {
+  await assertProductsPermission(db, auth);
+  const categoryId = asText(id);
+  if (!categoryId) throw badRequest('Thiếu mã danh mục.');
+  const current = await findCategoryById(db, categoryId);
+  if (!current) throw notFound('Không tìm thấy danh mục.');
+  return { data: mapCategoryRow(current) };
 };
 
 export const createCategoryV1 = async (db, auth, body = {}) => {
@@ -126,6 +136,13 @@ export const registerCategoriesV1Routes = (router) => {
   router.get(
     '/api/v1/categories',
     async ({ db, auth, query }) => listCategoriesV1(db, auth, query),
+    { permission: 'products' }
+  );
+
+  // GET /api/v1/categories/:id
+  router.get(
+    '/api/v1/categories/:id',
+    async ({ db, auth, params }) => getCategoryV1(db, auth, params.id),
     { permission: 'products' }
   );
 
