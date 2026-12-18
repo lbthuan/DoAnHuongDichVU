@@ -7,7 +7,7 @@ import {
   isSystemAdmin,
 } from '../middleware/auth.mjs';
 import { AppError, badRequest, hasFields, notFound } from '../utils/errors.mjs';
-import { hashPassword } from '../utils/password.mjs';
+import { generateTemporaryPassword, hashPassword } from '../utils/password.mjs';
 import { newId } from '../utils/ids.mjs';
 import { listBranchesByIds } from '../repositories/catalog.repository.mjs';
 import { notifyAccount } from '../repositories/notifications.repository.mjs';
@@ -35,6 +35,7 @@ import {
   replaceStaffBranchIds,
   softDeleteStaff,
   updateAccountByStaffId,
+  updateAccountByUserId,
   updateStaffRow,
 } from '../repositories/staff.repository.mjs';
 
@@ -385,10 +386,18 @@ export const resetPassword = async (db, auth, staffId) => {
   const row = await findStaffRow(db, staffId);
   if (!row || row.deleted_at) throw notFound('Không tìm thấy nhân viên.');
   assertManagerMayManageMember(auth, row, await getStaffBranchIds(db, staffId));
-  // No email delivery is configured. Do not silently reset to a known password.
+  // Không có dịch vụ gửi email: sinh mật khẩu tạm ngẫu nhiên, lưu bản băm và
+  // trả mật khẩu tạm đúng một lần trong phản hồi để Admin gửi lại nhân viên.
   const account = await findAccountByStaffId(db, staffId);
   if (!account) throw notFound('Không tìm thấy tài khoản đăng nhập.');
-  throw new AppError(501, 'PASSWORD_RESET_UNAVAILABLE', 'Chức năng gửi email đặt lại mật khẩu chưa được cấu hình.');
+  const temporaryPassword = generateTemporaryPassword();
+  await updateAccountByUserId(db, account.user_id, {
+    passwordHash: hashPassword(temporaryPassword),
+  });
+  return {
+    data: { id: staffId, temporaryPassword },
+    message: `Đã đặt lại mật khẩu cho ${row.name}. Mật khẩu tạm: ${temporaryPassword} (chỉ hiện một lần)`,
+  };
 };
 
 export const remove = async (db, auth, staffId) =>

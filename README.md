@@ -221,8 +221,9 @@ khớp; app dùng `/api/...`.
 
 **Mã lỗi thường gặp**: `400 VALIDATION_ERROR`, `401 UNAUTHORIZED` / `INVALID_CREDENTIALS`,
 `403 FORBIDDEN`, `404 NOT_FOUND`, `409` xung đột nghiệp vụ (mã phiếu trùng, đơn đã huỷ…),
-`429 LOGIN_RATE_LIMITED` (5 lần sai / 15 phút), `501 PASSWORD_RESET_UNAVAILABLE`,
-`500 INTERNAL_ERROR`.
+`429 LOGIN_RATE_LIMITED` (5 lần sai / 15 phút), `500 INTERNAL_ERROR`.
+`POST /api/staff/:id/reset-password` (và `/api/v1/users/:id/reset-password`) trả mật khẩu tạm
+ngẫu nhiên 8 ký tự trong trường `temporaryPassword` — chỉ hiện một lần.
 
 | Nhóm | Endpoint |
 |---|---|

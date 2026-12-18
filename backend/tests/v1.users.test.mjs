@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRouter } from '../src/http/router.mjs';
 import * as staffService from '../src/services/staff.service.mjs';
+import { verifyPassword } from '../src/utils/password.mjs';
 import { registerUsersV1Routes } from '../src/v1/users.v1.routes.mjs';
 
 const ADMIN = { role: 'ADMIN', staffId: null, name: 'Admin' };
@@ -61,12 +62,27 @@ const createDb = () => {
     ['s1', ['b1']],
     ['s2', ['b2']],
   ]);
+  const accounts = [
+    {
+      user_id: 'u1',
+      staff_id: 's1',
+      name: 'An',
+      email: 'an@cuahang.vn',
+      password_hash: 'old-hash',
+      role: 'STAFF',
+      branch_id: 'b1',
+    },
+  ];
 
   return {
     rows,
+    accounts,
     async get(sql, ...params) {
       if (sql.includes('FROM staff WHERE id = ?')) {
         return rows.find((row) => row.id === params[0]) ?? null;
+      }
+      if (sql.includes('FROM accounts WHERE staff_id = ?')) {
+        return accounts.find((account) => account.staff_id === params[0]) ?? null;
       }
       if (sql.includes('FROM branches WHERE id = ?')) {
         return branches.find((branch) => branch.id === params[0]) ?? null;
@@ -111,6 +127,16 @@ const createDb = () => {
         const columns = [...sql.matchAll(/(\w+)\s*=\s*\?/g)].map((m) => m[1]);
         const id = params[params.length - 1];
         const row = rows.find((item) => item.id === id);
+        if (!row) return { changes: 0 };
+        columns.forEach((column, index) => {
+          row[column] = params[index] ?? null;
+        });
+        return { changes: 1 };
+      }
+      if (sql.startsWith('UPDATE accounts SET')) {
+        const columns = [...sql.matchAll(/(\w+)\s*=\s*\?/g)].map((m) => m[1]);
+        const userId = params[params.length - 1];
+        const row = accounts.find((item) => item.user_id === userId);
         if (!row) return { changes: 0 };
         columns.forEach((column, index) => {
           row[column] = params[index] ?? null;
@@ -242,6 +268,39 @@ test('GĐ3b: đổi quyền user — Manager bị 403, Admin thiếu vai trò 40
         role: 'Nhân viên',
         permissions: {},
       }),
+    (err) => err.status === 404
+  );
+});
+
+test('GĐ3: đặt lại mật khẩu — trả mật khẩu tạm một lần, lưu bản băm, không dùng mật khẩu cố định', async () => {
+  const db = createDb();
+
+  const result = await staffService.resetPassword(db, MANAGER_B1, 's1');
+  const tempPassword = result.data.temporaryPassword;
+  assert.equal(result.data.id, 's1');
+  assert.equal(typeof tempPassword, 'string');
+  assert.equal(tempPassword.length, 8);
+  assert.match(tempPassword, /^[A-Za-z2-9]{8}$/);
+  assert.notEqual(tempPassword, '123456');
+  assert.match(result.message, new RegExp(tempPassword));
+
+  const account = db.accounts.find((item) => item.staff_id === 's1');
+  assert.notEqual(account.password_hash, 'old-hash');
+  assert.notEqual(account.password_hash, tempPassword);
+  assert.ok(verifyPassword(account.password_hash, tempPassword));
+
+  // Gọi lần nữa sinh mật khẩu khác, mật khẩu cũ không còn dùng được.
+  const again = await staffService.resetPassword(db, ADMIN, 's1');
+  assert.notEqual(again.data.temporaryPassword, tempPassword);
+  assert.ok(verifyPassword(account.password_hash, again.data.temporaryPassword));
+  assert.equal(verifyPassword(account.password_hash, tempPassword), false);
+
+  await assert.rejects(
+    () => staffService.resetPassword(db, MANAGER_B2, 's1'),
+    (err) => err.status === 403
+  );
+  await assert.rejects(
+    () => staffService.resetPassword(db, ADMIN, 'khong-co'),
     (err) => err.status === 404
   );
 });
