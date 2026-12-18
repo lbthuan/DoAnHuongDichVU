@@ -239,6 +239,11 @@ ngẫu nhiên 8 ký tự trong trường `temporaryPassword` — chỉ hiện m�
 
 Hợp đồng chi tiết: `backend/BACKEND_API_SPEC.md` và `backend/docs/expired-disposals-api.md`.
 
+**SOAP hoá đơn điện tử (giả lập)**: `GET /soap/invoice?wsdl`, `POST /soap/invoice` (nhận XML
+`InvoiceRequest`, trả `InvoiceResponse` hoặc `soap:Fault`), log ở `GET /api/v1/integrations/invoices/logs`
+(Admin). File XML mẫu (đơn hợp lệ, đơn lỗi) nằm ở `backend/docs/soap-samples/`; hướng dẫn và câu lệnh
+`curl`: `backend/docs/soap-invoice-api.md`.
+
 ## Cơ sở dữ liệu
 
 SQL Server `127.0.0.1:1433`, database **`StoreApp`**.

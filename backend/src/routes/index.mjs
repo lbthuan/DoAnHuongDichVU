@@ -136,6 +136,8 @@ export const ENDPOINTS = [
   'POST   /api/v1/products',
   'PATCH  /api/v1/products/:sku',
   'PATCH  /api/v1/products/:sku/status',
+  'PATCH  /api/v1/products/:sku/price',
+  'GET    /api/v1/products/:sku/image',
   'PUT    /api/v1/products/:productId',
   'DELETE /api/v1/products/:productId',
   'GET    /api/v1/products/barcode/:barcode',

@@ -12,6 +12,7 @@ import {
   updateProductPrice,
 } from '../repositories/catalog.repository.mjs';
 import { AppError, badRequest, conflict, forbidden, hasFields, notFound } from '../utils/errors.mjs';
+import { getProductImage, setPrice } from '../services/inventory.service.mjs';
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
 const clampPage = (v) => {
@@ -447,6 +448,21 @@ export const registerCatalogV1Routes = (router) => {
     async ({ db, auth, params, req }) =>
       updateProductV1(db, auth, params.sku, await readJsonBody(req)),
     { permission: 'products' }
+  );
+
+  // GET /api/v1/products/:sku/image — ảnh sản phẩm (bọc lại service sẵn có, giữ legacy)
+  router.get(
+    '/api/v1/products/:sku/image',
+    ({ db, auth, params }) => getProductImage(db, auth, params.sku),
+    { permission: null }
+  );
+
+  // PATCH /api/v1/products/:sku/price — chỉnh giá bán, cần quyền pricing (như legacy)
+  router.patch(
+    '/api/v1/products/:sku/price',
+    async ({ db, auth, params, req }) =>
+      setPrice(db, auth, params.sku, await readJsonBody(req)),
+    { permission: 'pricing' }
   );
 
   // GET /api/v1/products/barcode/:barcode — Quét mã vạch tại quầy POS (UC-10, BR-CT-02)
