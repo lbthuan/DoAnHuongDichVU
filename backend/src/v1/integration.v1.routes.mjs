@@ -6,6 +6,7 @@
  *   - POST /soap/invoice                          (public) → nhận XML InvoiceRequest,
  *     trả XML InvoiceResponse hoặc soap:Fault (lỗi)
  *   - GET  /api/v1/integrations/invoices/logs     (Admin)  → lịch sử đồng bộ, lọc + phân trang
+ *   - GET  /api/v1/integrations/invoices/logs/:id (Admin)  → chi tiết 1 log kèm XML gửi/nhận
  *
  * Chưa nối nhà cung cấp thật (MISA/Viettel...). `INVOICE_PROVIDER` hiện chỉ có `mock`.
  * Mỗi lần gọi được ghi vào bảng `invoice_sync_logs` để đối soát; gọi lại cùng
@@ -14,7 +15,7 @@
 import crypto from 'node:crypto';
 import { config } from '../config.mjs';
 import { escapeXml, readTextBody } from '../http/respond.mjs';
-import { badRequest, AppError, hasFields } from '../utils/errors.mjs';
+import { badRequest, notFound, AppError, hasFields } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
 
 export const SOAP_ENV_NS = 'http://schemas.xmlsoap.org/soap/envelope/';
@@ -424,6 +425,27 @@ export const listInvoiceLogs = async (db, query = {}) => {
   };
 };
 
+export const getInvoiceLog = async (db, logId) => {
+  const id = asText(logId);
+  if (!id) throw badRequest('Thiếu mã log hoá đơn.');
+
+  const row = await db.get(
+    `SELECT id, idempotency_key, order_id, trace_id, status, invoice_id, tax_code,
+            total_amount, item_count, request_xml, response_xml, error_message, retry_count, created_at
+     FROM invoice_sync_logs WHERE id = ?`,
+    id
+  );
+  if (!row) throw notFound('Không tìm thấy log đồng bộ hoá đơn.');
+
+  return {
+    data: {
+      ...mapInvoiceLog(row),
+      requestXml: row.request_xml,
+      responseXml: row.response_xml,
+    },
+  };
+};
+
 /* ------------------------------------------------------------------ */
 /*  Routes                                                             */
 /* ------------------------------------------------------------------ */
@@ -450,6 +472,13 @@ export const registerIntegrationV1Routes = (router) => {
   router.get(
     '/api/v1/integrations/invoices/logs',
     async ({ db, query }) => listInvoiceLogs(db, query),
+    { roles: ['ADMIN'], permission: null }
+  );
+
+  // GET /api/v1/integrations/invoices/logs/:id — Admin xem chi tiết 1 log kèm XML.
+  router.get(
+    '/api/v1/integrations/invoices/logs/:id',
+    async ({ db, params }) => getInvoiceLog(db, params.id),
     { roles: ['ADMIN'], permission: null }
   );
 };

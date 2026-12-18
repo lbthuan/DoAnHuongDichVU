@@ -5,6 +5,7 @@ import { AppError } from '../src/utils/errors.mjs';
 import {
   buildInvoiceResponseXml,
   buildWsdlXml,
+  getInvoiceLog,
   listInvoiceLogs,
   parseInvoiceRequest,
   syncInvoice,
@@ -61,6 +62,9 @@ const createMemoryDb = () => {
       }
       if (sql.startsWith('SELECT COUNT(*) AS total FROM invoice_sync_logs')) {
         return { total: filterStatus(sql, params).length };
+      }
+      if (sql.includes('FROM invoice_sync_logs WHERE id = ?')) {
+        return logs.find((row) => row.id === params[0]) ?? null;
       }
       if (sql.includes('SELECT invoice_id, tax_code, status FROM invoice_sync_logs')) {
         const matches = logs
@@ -237,5 +241,39 @@ test('listInvoiceLogs báo lỗi khi status không hợp lệ', async () => {
   await assert.rejects(
     listInvoiceLogs(db, { status: 'PENDING' }),
     (error) => error instanceof AppError && error.code === 'VALIDATION_ERROR'
+  );
+});
+
+test('getInvoiceLog trả chi tiết log kèm XML request/response', async () => {
+  const db = createMemoryDb();
+  await syncInvoice(db, makeReq(REQUEST_XML));
+  const logId = db.logs[0].id;
+
+  const detail = await getInvoiceLog(db, logId);
+  assert.equal(detail.data.id, logId);
+  assert.equal(detail.data.status, 'SYNCED');
+  assert.equal(detail.data.orderId, 'ORD-20261213-0001');
+  assert.equal(detail.data.requestXml, REQUEST_XML);
+  assert.match(detail.data.responseXml, /<inv:InvoiceResponse>/);
+  assert.match(detail.data.responseXml, /<inv:invoiceId>EINV-\d{4}-\d{5}<\/inv:invoiceId>/);
+});
+
+test('getInvoiceLog trả log FAILED với responseXml rỗng và có errorMessage', async () => {
+  const db = createMemoryDb();
+  const broken = REQUEST_XML.replace(/<inv:orderId>[^<]*<\/inv:orderId>/, '');
+  await assert.rejects(syncInvoice(db, makeReq(broken)));
+
+  const detail = await getInvoiceLog(db, db.logs[0].id);
+  assert.equal(detail.data.status, 'FAILED');
+  assert.equal(detail.data.responseXml, null);
+  assert.match(detail.data.errorMessage, /orderId/);
+  assert.equal(detail.data.requestXml, broken);
+});
+
+test('getInvoiceLog báo 404 khi không tìm thấy log', async () => {
+  const db = createMemoryDb();
+  await assert.rejects(
+    getInvoiceLog(db, 'inv_khong_ton_tai'),
+    (error) => error instanceof AppError && error.status === 404 && error.code === 'NOT_FOUND'
   );
 });

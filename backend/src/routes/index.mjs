@@ -180,4 +180,5 @@ export const ENDPOINTS = [
   'GET    /soap/invoice?wsdl',
   'POST   /soap/invoice',
   'GET    /api/v1/integrations/invoices/logs',
+  'GET    /api/v1/integrations/invoices/logs/:id',
 ];

@@ -17,6 +17,11 @@ export interface InvoiceLog {
   createdAt: string;
 }
 
+export interface InvoiceLogDetail extends InvoiceLog {
+  requestXml: string | null;
+  responseXml: string | null;
+}
+
 export interface InvoiceLogQuery {
   status?: InvoiceLogStatus | '';
   page?: number;
@@ -56,4 +61,11 @@ export const listInvoiceLogs = async (
     total,
     totalPages: meta?.totalPages ?? Math.max(1, Math.ceil(total / size)),
   };
+};
+
+export const getInvoiceLog = async (id: string): Promise<InvoiceLogDetail> => {
+  const res = await requestV1<InvoiceLogDetail>(
+    `/api/v1/integrations/invoices/logs/${encodeURIComponent(id)}`
+  );
+  return res.data;
 };

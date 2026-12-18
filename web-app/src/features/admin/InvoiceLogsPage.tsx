@@ -3,8 +3,10 @@ import { Link } from 'react-router-dom';
 import { ApiClientError } from '../../services/apiClient';
 import { useAuth } from '../../context/AuthContext';
 import {
+  getInvoiceLog,
   listInvoiceLogs,
   type InvoiceLog,
+  type InvoiceLogDetail,
   type InvoiceLogStatus,
 } from './invoiceLogsApi';
 import './admin.css';
@@ -47,6 +49,11 @@ export const InvoiceLogsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<InvoiceLogDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
   const load = useCallback(async (nextPage: number) => {
     setLoading(true);
     setLoadError(null);
@@ -70,6 +77,31 @@ export const InvoiceLogsPage: React.FC = () => {
   useEffect(() => {
     load(1);
   }, [load]);
+
+  const closeDetail = () => {
+    setDetailId(null);
+    setDetail(null);
+    setDetailError(null);
+    setDetailLoading(false);
+  };
+
+  const showDetail = async (log: InvoiceLog) => {
+    if (detailId === log.id) {
+      closeDetail();
+      return;
+    }
+    setDetailId(log.id);
+    setDetail(null);
+    setDetailError(null);
+    setDetailLoading(true);
+    try {
+      setDetail(await getInvoiceLog(log.id));
+    } catch (err) {
+      setDetailError(errorText(err));
+    } finally {
+      setDetailLoading(false);
+    }
+  };
 
   return (
     <div className="admin-shell">
@@ -115,13 +147,43 @@ export const InvoiceLogsPage: React.FC = () => {
 
         {loadError && <div className="admin-banner error">{loadError}</div>}
 
+        {detailId && (
+          <div className="admin-card">
+            <div className="admin-topbar" style={{ marginBottom: 12 }}>
+              <h2>Chi tiết log {detailId}</h2>
+              <button type="button" className="admin-btn small" onClick={closeDetail}>
+                Đóng
+              </button>
+            </div>
+            {detailError && <div className="admin-banner error">{detailError}</div>}
+            {detailLoading ? (
+              <div className="admin-empty">Đang tải chi tiết...</div>
+            ) : detail ? (
+              <>
+                {detail.errorMessage && (
+                  <div className="admin-banner error">{detail.errorMessage}</div>
+                )}
+                <h3>XML gửi (InvoiceRequest)</h3>
+                <pre className="invoice-xml">{detail.requestXml ?? '—'}</pre>
+                <h3>XML nhận (InvoiceResponse)</h3>
+                <pre className="invoice-xml">
+                  {detail.responseXml ?? '(không có — lỗi đồng bộ)'}
+                </pre>
+              </>
+            ) : null}
+          </div>
+        )}
+
         <div className="admin-card">
           <h2>Danh sách log ({total})</h2>
 
           <div className="inventory-filters">
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as InvoiceLogStatus | '')}
+              onChange={(e) => {
+                closeDetail();
+                setStatusFilter(e.target.value as InvoiceLogStatus | '');
+              }}
               aria-label="Lọc theo trạng thái"
             >
               <option value="">Tất cả trạng thái</option>
@@ -148,6 +210,7 @@ export const InvoiceLogsPage: React.FC = () => {
                     <th>Số mặt hàng</th>
                     <th>Thử lại</th>
                     <th>Lỗi</th>
+                    <th>Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -172,6 +235,15 @@ export const InvoiceLogsPage: React.FC = () => {
                       <td>{log.itemCount}</td>
                       <td>{log.retryCount}</td>
                       <td>{log.errorMessage ?? '—'}</td>
+                      <td>
+                        <button
+                          className="admin-btn small"
+                          type="button"
+                          onClick={() => void showDetail(log)}
+                        >
+                          {detailId === log.id ? 'Ẩn' : 'Xem XML'}
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
