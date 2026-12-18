@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiClientError } from '../../services/apiClient';
+import { useAuth } from '../../context/AuthContext';
 import {
   createCategory,
   deleteCategory,
@@ -20,6 +21,7 @@ const errorText = (err: unknown): string => {
 };
 
 export const CategoriesPage: React.FC = () => {
+  const { logout } = useAuth();
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -143,6 +145,9 @@ export const CategoriesPage: React.FC = () => {
             <Link className="admin-link" to="/pos">
               ← Về quầy bán hàng
             </Link>
+            <button type="button" className="admin-link" onClick={() => void logout()}>
+              Đăng xuất
+            </button>
           </nav>
         </div>
 

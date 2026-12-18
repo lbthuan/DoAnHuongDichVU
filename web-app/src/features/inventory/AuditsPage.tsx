@@ -50,7 +50,7 @@ const isLocked = (audit: Audit | null): boolean =>
   !!audit && (audit.status === 'CLOSED' || audit.status === 'CANCELLED');
 
 export const AuditsPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
 
   const [stores, setStores] = useState<Store[]>([]);
@@ -300,6 +300,9 @@ export const AuditsPage: React.FC = () => {
             <Link className="admin-link" to="/pos">
               ← Về quầy bán hàng
             </Link>
+            <button type="button" className="admin-link" onClick={() => void logout()}>
+              Đăng xuất
+            </button>
           </nav>
         </div>
 

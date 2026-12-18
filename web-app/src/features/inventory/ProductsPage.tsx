@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiClientError } from '../../services/apiClient';
+import { useAuth } from '../../context/AuthContext';
 import {
   createProduct,
   listCategories,
@@ -50,6 +51,7 @@ const formatMoney = (value: number | null | undefined): string =>
   value === null || value === undefined ? '—' : value.toLocaleString('vi-VN');
 
 export const ProductsPage: React.FC = () => {
+  const { logout } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -263,6 +265,9 @@ export const ProductsPage: React.FC = () => {
             <Link className="admin-link" to="/pos">
               ← Về quầy bán hàng
             </Link>
+            <button type="button" className="admin-link" onClick={() => void logout()}>
+              Đăng xuất
+            </button>
           </nav>
         </div>
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiClientError } from '../../services/apiClient';
+import { useAuth } from '../../context/AuthContext';
 import {
   createPromotion,
   deactivatePromotion,
@@ -90,6 +91,7 @@ const formatDiscount = (promotion: Promotion): string =>
     : `${formatMoney(promotion.discountValue)} đ`;
 
 export const PromotionsPage: React.FC = () => {
+  const { logout } = useAuth();
   const [promotions, setPromotions] = useState<Promotion[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -284,6 +286,9 @@ export const PromotionsPage: React.FC = () => {
             <Link className="admin-link" to="/pos">
               ← Về quầy bán hàng
             </Link>
+            <button type="button" className="admin-link" onClick={() => void logout()}>
+              Đăng xuất
+            </button>
           </nav>
         </div>
 

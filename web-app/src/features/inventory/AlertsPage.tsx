@@ -31,7 +31,7 @@ const formatDateTime = (iso: string | null | undefined): string => {
 };
 
 export const AlertsPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
 
   const [stores, setStores] = useState<Store[]>([]);
@@ -107,6 +107,9 @@ export const AlertsPage: React.FC = () => {
             <Link className="admin-link" to="/pos">
               ← Về quầy bán hàng
             </Link>
+            <button type="button" className="admin-link" onClick={() => void logout()}>
+              Đăng xuất
+            </button>
           </nav>
         </div>
 

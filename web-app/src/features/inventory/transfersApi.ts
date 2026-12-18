@@ -59,8 +59,8 @@ export const rejectTransfer = async (id: string, reason: string): Promise<Transf
 /** Xác nhận nhận hàng: chỉ phiếu APPROVED, chi nhánh nhận hoặc Admin. */
 export const receiveTransfer = async (id: string): Promise<Transfer> => {
   const res = await requestV1<Transfer>(
-    `/api/stock-transfers/${encodeURIComponent(id)}/receive`,
-    { method: 'PATCH' }
+    `/api/v1/inventories/transfers/${encodeURIComponent(id)}/receive`,
+    { method: 'POST' }
   );
   return res.data;
 };
