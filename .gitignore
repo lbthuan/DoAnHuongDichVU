@@ -35,6 +35,7 @@ yarn-error.*
 
 # backend: env (chứa mật khẩu SQL Server)
 backend/.env
+web-app/.env
 
 # typescript
 *.tsbuildinfo

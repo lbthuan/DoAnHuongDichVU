@@ -32,11 +32,25 @@ const LEGACY_ROUTES = [
   { prefix: '/api/dashboard', service: 'report' },
 ];
 
+/** Đường dẫn chuẩn SOA /api/v1 đã mở cho luồng Bán hàng POS & Khuyến mãi (Bạn A). */
+const V1_ROUTES = [
+  { prefix: '/api/v1/auth', service: 'identity' },
+  { prefix: '/api/v1/products', service: 'catalog' },
+  { prefix: '/api/v1/inventories', service: 'inventory' },
+  { prefix: '/api/v1/orders', service: 'order' },
+  { prefix: '/api/v1/loyalty', service: 'loyalty' },
+];
+
 const matchesPrefix = (pathname, prefix) =>
   pathname === prefix || pathname.startsWith(`${prefix}/`);
 
 const resolveTarget = (pathname) => {
   for (const route of LEGACY_ROUTES) {
+    if (matchesPrefix(pathname, route.prefix)) {
+      return { service: route.service, path: pathname };
+    }
+  }
+  for (const route of V1_ROUTES) {
     if (matchesPrefix(pathname, route.prefix)) {
       return { service: route.service, path: pathname };
     }
@@ -69,12 +83,28 @@ const proxy = (req, res, target, search) => {
   headers['x-trace-id'] = req.headers['x-trace-id'] ?? `trc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
   headers['x-client-platform'] = req.headers['x-client-platform'] ?? 'unknown';
 
+  // Chặn client bên ngoài giả mạo header nội bộ X-User-Id / X-User-Role / X-Store-Id (FR-GW-02, BR-OD-04)
+  delete headers['x-user-id'];
+  delete headers['x-user-role'];
+  delete headers['x-store-id'];
+  delete headers['x-internal-key'];
+
   const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim();
   const payload = token ? verifyToken(token) : null;
   if (payload?.sub) headers['x-user-id'] = payload.sub;
+  if (payload?.role) headers['x-user-role'] = payload.role;
+  if (payload?.storeId) headers['x-store-id'] = payload.storeId;
 
-  const branchId = new URL(req.url ?? '/', 'http://localhost').searchParams.get('branchId');
-  if (branchId && branchId !== 'ALL') headers['x-store-id'] = branchId;
+  const parsedUrl = new URL(req.url ?? '/', 'http://localhost');
+  const requestedStore =
+    parsedUrl.searchParams.get('storeId') || parsedUrl.searchParams.get('branchId');
+  if (
+    requestedStore &&
+    requestedStore !== 'ALL' &&
+    (!headers['x-store-id'] || payload?.role === 'ADMIN')
+  ) {
+    headers['x-store-id'] = requestedStore;
+  }
 
   const upstream = http.request(
     { host: '127.0.0.1', port, method: req.method, path: `${target.path}${search}`, headers },

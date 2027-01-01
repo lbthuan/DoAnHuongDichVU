@@ -15,9 +15,9 @@ import { findBranch } from '../repositories/catalog.repository.mjs';
 
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
-export const signToken = (userId) => {
+export const signToken = (userId, extra = {}) => {
   const header = encode({ alg: 'HS256', typ: 'JWT' });
-  const payload = encode({ sub: userId, exp: Date.now() + config.tokenTtlMs });
+  const payload = encode({ sub: userId, ...extra, exp: Date.now() + config.tokenTtlMs });
   const signature = crypto
     .createHmac('sha256', config.tokenSecret)
     .update(`${header}.${payload}`)

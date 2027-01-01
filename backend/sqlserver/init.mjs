@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import { config } from '../src/config.mjs';
 import { closeDatabase, getPool } from '../src/db/connection.mjs';
+import { ensurePosAndLoyaltySchema } from './pos-loyalty-migration.mjs';
 
 const reset = process.argv.includes('--reset');
 const pool = await getPool();
@@ -487,6 +488,7 @@ await ensureExpiryDisposalTables();
 await ensureManagerPricingIsAdminGranted();
 await ensureStaffOperationalPermissions();
 await ensureThreeStaffRolesAndScopedPricing();
+await ensurePosAndLoyaltySchema(pool);
 
 console.log('');
 console.log(`  CSDL: ${config.databaseLabel}`);

@@ -34,6 +34,8 @@ export default function NotificationsScreen() {
 
   useFocusEffect(useCallback(() => {
     void load();
+    const interval = setInterval(() => void load(true), 60_000);
+    return () => clearInterval(interval);
   }, [load]));
 
   const exitSelection = () => {

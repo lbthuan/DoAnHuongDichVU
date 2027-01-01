@@ -11,7 +11,8 @@ export const createRouter = () => {
    */
   const add = (method, pattern, handler, options = {}) => {
     const isPublic = !!options.public;
-    if (!isPublic && !('permission' in options)) {
+    const isInternal = !!options.internal;
+    if (!isPublic && !isInternal && !('permission' in options)) {
       throw new Error(
         `Route ${method} ${pattern} chưa khai báo permission (dùng { permission: null } nếu không cần quyền).`
       );
@@ -21,6 +22,8 @@ export const createRouter = () => {
       segments: pattern.split('/').filter(Boolean),
       handler,
       public: isPublic,
+      internal: isInternal,
+      roles: Array.isArray(options.roles) ? options.roles : null,
       permission: options.permission ?? null,
     });
   };

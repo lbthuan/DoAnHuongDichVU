@@ -1,0 +1,12 @@
+services:
+  rabbitmq:
+    # Dùng bản Debian đầy đủ; image alpine hiện tại bị hỏng entrypoint trên Docker này.
+    image: rabbitmq:3.13-management
+    container_name: store-soa-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    restart: unless-stopped

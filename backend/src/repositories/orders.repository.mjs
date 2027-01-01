@@ -22,7 +22,7 @@ export const getOrder = async (db, orderId) => {
  * Danh sách đơn hàng. `since` là ISO string (đã tính theo period ở service).
  * Trả mảng đơn kèm items, sắp xếp mới nhất trước.
  */
-export const listOrders = async (db, { branchId, status, cashierId, since, page, limit }) => {
+export const listOrders = async (db, { branchId, status, cashierId, since, until, page, limit }) => {
   const where = [];
   const params = [];
 
@@ -41,6 +41,10 @@ export const listOrders = async (db, { branchId, status, cashierId, since, page,
   if (since) {
     where.push('created_at >= ?');
     params.push(since);
+  }
+  if (until) {
+    where.push('created_at < ?');
+    params.push(until);
   }
 
   const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
