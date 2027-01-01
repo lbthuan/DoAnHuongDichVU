@@ -1,7 +1,9 @@
 import React, { useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -15,7 +17,8 @@ import { Redirect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "../constants/Colors";
 import { useApp } from "../context/AppContext";
-import { USE_MOCK } from "../services/api";
+import { authService, USE_MOCK } from "../services/api";
+import { FormField } from "../components/staff/FormField";
 
 export default function LoginScreen() {
   const { login, isAuthenticated } = useApp();
@@ -24,6 +27,17 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [showForgotLink, setShowForgotLink] = useState(false);
+
+  const [forgotVisible, setForgotVisible] = useState(false);
+  const [forgotStep, setForgotStep] = useState<"email" | "reset">("email");
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotCode, setForgotCode] = useState("");
+  const [forgotPassword, setForgotPassword] = useState("");
+  const [forgotConfirm, setForgotConfirm] = useState("");
+  const [forgotError, setForgotError] = useState("");
+  const [forgotSending, setForgotSending] = useState(false);
+  const [forgotSaving, setForgotSaving] = useState(false);
 
   const canSubmit =
     email.trim().length > 0 && password.length >= 6 && !submitting;
@@ -32,14 +46,82 @@ export default function LoginScreen() {
     if (!canSubmit) return;
     setSubmitting(true);
     setErrorText(null);
+    setShowForgotLink(false);
     try {
       await login(email.trim(), password);
     } catch (error) {
       setErrorText(
         error instanceof Error ? error.message : "Đăng nhập thất bại.",
       );
+      setShowForgotLink(true);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const openForgot = () => {
+    setForgotStep("email");
+    setForgotEmail(email.trim());
+    setForgotCode("");
+    setForgotPassword("");
+    setForgotConfirm("");
+    setForgotError("");
+    setForgotVisible(true);
+  };
+
+  const sendForgotCode = async () => {
+    const normalizedEmail = forgotEmail.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalizedEmail)) {
+      setForgotError("Vui lòng nhập địa chỉ email hợp lệ.");
+      return;
+    }
+    setForgotError("");
+    setForgotSending(true);
+    try {
+      await authService.requestForgotPasswordCode(normalizedEmail);
+      setForgotEmail(normalizedEmail);
+      setForgotStep("reset");
+    } catch (error) {
+      setForgotError(
+        error instanceof Error ? error.message : "Không thể gửi mã xác minh.",
+      );
+    } finally {
+      setForgotSending(false);
+    }
+  };
+
+  const submitForgot = async () => {
+    if (!/^\d{6}$/.test(forgotCode.trim())) {
+      setForgotError("Vui lòng nhập mã xác minh gồm 6 chữ số.");
+      return;
+    }
+    if (forgotPassword.length < 6) {
+      setForgotError("Mật khẩu mới phải có ít nhất 6 ký tự.");
+      return;
+    }
+    if (forgotPassword !== forgotConfirm) {
+      setForgotError("Mật khẩu xác nhận không khớp.");
+      return;
+    }
+    setForgotError("");
+    setForgotSaving(true);
+    try {
+      await authService.resetForgotPassword({
+        email: forgotEmail.trim().toLowerCase(),
+        verificationCode: forgotCode.trim(),
+        newPassword: forgotPassword,
+      });
+      setForgotVisible(false);
+      Alert.alert(
+        "Thành công",
+        "Mật khẩu đã được đặt lại. Vui lòng đăng nhập.",
+      );
+    } catch (error) {
+      setForgotError(
+        error instanceof Error ? error.message : "Không thể đặt lại mật khẩu.",
+      );
+    } finally {
+      setForgotSaving(false);
     }
   };
 
@@ -75,7 +157,18 @@ export default function LoginScreen() {
             {!!errorText && (
               <View style={styles.errorBox}>
                 <Ionicons name="alert-circle" size={18} color="#991B1B" />
-                <Text style={styles.errorText}>{errorText}</Text>
+                <View style={styles.errorContent}>
+                  <Text style={styles.errorText}>{errorText}</Text>
+                  {showForgotLink && (
+                    <TouchableOpacity
+                      style={styles.forgotLink}
+                      activeOpacity={0.7}
+                      onPress={openForgot}
+                    >
+                      <Text style={styles.forgotLinkText}>Quên mật khẩu?</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
               </View>
             )}
 
@@ -143,7 +236,7 @@ export default function LoginScreen() {
             </TouchableOpacity>
 
             <Text style={styles.loginHint}>
-              Đăng nhập bằng email đã được cấp
+              Đăng nhập bằng tài khoản đã được cấp
             </Text>
 
             {USE_MOCK && (
@@ -171,6 +264,155 @@ export default function LoginScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={forgotVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setForgotVisible(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
+          <ScrollView
+            style={styles.modalCard}
+            contentContainerStyle={styles.modalCardContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Quên mật khẩu</Text>
+              <TouchableOpacity
+                onPress={() => setForgotVisible(false)}
+                hitSlop={8}
+              >
+                <Ionicons name="close" size={22} color={Colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalDescription}>
+              {forgotStep === "email"
+                ? "Nhập email tài khoản để nhận mã xác minh."
+                : `Nhập mã đã gửi tới ${forgotEmail} và mật khẩu mới.`}
+            </Text>
+
+            <View style={styles.modalFields}>
+              {forgotStep === "email" ? (
+                <FormField
+                  label="Email tài khoản"
+                  required
+                  value={forgotEmail}
+                  onChangeText={(text) => {
+                    setForgotEmail(text);
+                    setForgotError("");
+                  }}
+                  placeholder="email@cuahang.vn"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+              ) : (
+                <>
+                  <FormField
+                    label="Mã xác minh"
+                    required
+                    value={forgotCode}
+                    onChangeText={(text) => {
+                      setForgotCode(text.replace(/\D/g, "").slice(0, 6));
+                      setForgotError("");
+                    }}
+                    placeholder="Nhập mã 6 chữ số"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                  />
+                  <TouchableOpacity
+                    style={styles.resendBtn}
+                    activeOpacity={0.7}
+                    disabled={forgotSending}
+                    onPress={() => void sendForgotCode()}
+                  >
+                    <Text style={styles.resendText}>
+                      {forgotSending ? "Đang gửi…" : "Gửi lại mã"}
+                    </Text>
+                  </TouchableOpacity>
+                  <FormField
+                    label="Mật khẩu mới"
+                    required
+                    isPassword
+                    value={forgotPassword}
+                    onChangeText={(text) => {
+                      setForgotPassword(text);
+                      setForgotError("");
+                    }}
+                    placeholder="Ít nhất 6 ký tự"
+                  />
+                  <FormField
+                    label="Xác nhận mật khẩu mới"
+                    required
+                    isPassword
+                    value={forgotConfirm}
+                    onChangeText={(text) => {
+                      setForgotConfirm(text);
+                      setForgotError("");
+                    }}
+                    placeholder="Nhập lại mật khẩu mới"
+                  />
+                </>
+              )}
+            </View>
+
+            {!!forgotError && (
+              <View style={[styles.errorBox, styles.modalError]}>
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={16}
+                  color="#991B1B"
+                />
+                <Text style={styles.errorText}>{forgotError}</Text>
+              </View>
+            )}
+
+            {forgotStep === "email" ? (
+              <TouchableOpacity
+                style={[
+                  styles.submitBtn,
+                  styles.modalSubmit,
+                  forgotSending && styles.submitBtnDisabled,
+                ]}
+                activeOpacity={0.85}
+                disabled={forgotSending}
+                onPress={() => void sendForgotCode()}
+              >
+                <Text style={styles.submitText}>
+                  {forgotSending ? "Đang gửi mã…" : "Gửi mã xác minh"}
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={[
+                  styles.submitBtn,
+                  styles.modalSubmit,
+                  forgotSaving && styles.submitBtnDisabled,
+                ]}
+                activeOpacity={0.85}
+                disabled={forgotSaving}
+                onPress={() => void submitForgot()}
+              >
+                <Text style={styles.submitText}>
+                  {forgotSaving ? "Đang đặt lại…" : "Đặt lại mật khẩu"}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={styles.modalCancelBtn}
+              activeOpacity={0.7}
+              onPress={() => setForgotVisible(false)}
+            >
+              <Text style={styles.modalCancelText}>Hủy</Text>
+            </TouchableOpacity>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -238,8 +480,11 @@ const styles = StyleSheet.create({
     padding: 12,
     marginBottom: 14,
   },
-  errorText: {
+  errorContent: {
     flex: 1,
+    gap: 6,
+  },
+  errorText: {
     fontSize: 12,
     fontWeight: "600",
     color: "#991B1B",
@@ -281,6 +526,15 @@ const styles = StyleSheet.create({
   submitBtnDisabled: {
     opacity: 0.45,
   },
+  forgotLink: {
+    alignSelf: "flex-start",
+    marginTop: 2,
+  },
+  forgotLinkText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: Colors.primary,
+  },
   submitText: {
     fontSize: 15,
     fontWeight: "700",
@@ -309,5 +563,71 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
     color: Colors.primary,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+  },
+  modalCard: {
+    width: "100%",
+    maxHeight: "90%",
+    flexGrow: 0,
+    alignSelf: "center",
+    backgroundColor: Colors.surface,
+    borderRadius: 18,
+  },
+  modalCardContent: {
+    padding: 20,
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: Colors.textPrimary,
+  },
+  modalDescription: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 4,
+    lineHeight: 17,
+  },
+  modalFields: {
+    gap: 12,
+    marginTop: 16,
+  },
+  resendBtn: {
+    alignSelf: "flex-start",
+    marginTop: -6,
+    paddingVertical: 2,
+  },
+  resendText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: Colors.primary,
+  },
+  modalError: {
+    marginTop: 12,
+    marginBottom: 0,
+  },
+  modalSubmit: {
+    marginTop: 18,
+  },
+  modalCancelBtn: {
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 6,
+  },
+  modalCancelText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: Colors.textSecondary,
   },
 });

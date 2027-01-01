@@ -4,7 +4,13 @@
  * - Có thể cấu hình riêng từng service qua biến môi trường EXPO_PUBLIC_*_SERVICE_URL
  * - Khi chưa cấu hình URL (chưa bật backend), `USE_MOCK` tự động bật để app dùng mockData
  */
-const GATEWAY_URL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, '') ?? '';
+import Constants from 'expo-constants';
+
+const configuredGatewayUrl = process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, '') ?? '';
+const metroHostUri = Constants.expoConfig?.hostUri;
+const metroHost = metroHostUri ? new URL(`http://${metroHostUri}`).hostname : '';
+const developmentGatewayUrl = __DEV__ && metroHost ? `http://${metroHost}:5000` : '';
+const GATEWAY_URL = configuredGatewayUrl || developmentGatewayUrl;
 
 export const SERVICE_URLS = {
   AUTH: process.env.EXPO_PUBLIC_AUTH_SERVICE_URL?.replace(/\/+$/, '') || GATEWAY_URL,

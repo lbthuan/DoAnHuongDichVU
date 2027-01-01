@@ -1,5 +1,6 @@
 /** Service xác thực: đăng nhập, hồ sơ cá nhân, đổi mật khẩu. */
 import { signToken, effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';
+import { createHash, randomInt } from 'node:crypto';
 import { hashPassword, verifyPassword } from '../utils/password.mjs';
 import { AppError, badRequest, hasFields, unauthorized } from '../utils/errors.mjs';
 import { withTransaction } from '../db/connection.mjs';
@@ -23,10 +24,20 @@ import {
   updateAccountByUserId,
   updateStaffRow,
 } from '../repositories/staff.repository.mjs';
+import { sendEmail } from './email.service.mjs';
+import { verificationCodeEmailHtml } from './email.templates.mjs';
 
 const asText = (value) => (typeof value === 'string' ? value.trim() : '');
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const MIN_PASSWORD_LENGTH = 6;
+const PASSWORD_CODE_TTL_MS = 10 * 60 * 1000;
+const PASSWORD_CODE_RESEND_MS = 60 * 1000;
+const PASSWORD_CODE_MAX_ATTEMPTS = 5;
+const passwordChangeCodes = new Map();
+const profilePasswordAttempts = new Map();
+const PROFILE_PASSWORD_MAX_ATTEMPTS = 5;
+const PROFILE_PASSWORD_LOCK_MS = 30 * 60 * 1000;
+const hashCode = (code) => createHash('sha256').update(code).digest('hex');
 
 /** Thông tin hồ sơ của chính tài khoản đang đăng nhập. */
 const profileOf = (account, staff) => ({
@@ -169,6 +180,43 @@ export const profile = async (db, auth) => {
 export const updateProfile = async (db, auth, body) => {
   const { account, staff } = await loadProfile(db, auth);
 
+  const now = Date.now();
+  const attempt = profilePasswordAttempts.get(account.user_id);
+  if (attempt?.lockedUntil && attempt.lockedUntil > now) {
+    const remainingMinutes = Math.ceil((attempt.lockedUntil - now) / 60000);
+    throw new AppError(
+      429,
+      'PASSWORD_LOCKED',
+      `Bạn đã nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau ${remainingMinutes} phút.`,
+      { password: 'Tạm khoá do nhập sai quá 5 lần' }
+    );
+  }
+  if (attempt?.lockedUntil && attempt.lockedUntil <= now) {
+    profilePasswordAttempts.delete(account.user_id);
+  }
+
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!password || !verifyPassword(account.password_hash, password)) {
+    const wrongCount = (attempt?.count ?? 0) + 1;
+    if (wrongCount >= PROFILE_PASSWORD_MAX_ATTEMPTS) {
+      profilePasswordAttempts.set(account.user_id, {
+        count: 0,
+        lockedUntil: now + PROFILE_PASSWORD_LOCK_MS,
+      });
+      throw new AppError(
+        429,
+        'PASSWORD_LOCKED',
+        'Bạn đã nhập sai mật khẩu 5 lần liên tiếp. Vui lòng thử lại sau 30 phút.',
+        { password: 'Tạm khoá do nhập sai quá 5 lần' }
+      );
+    }
+    profilePasswordAttempts.set(account.user_id, { count: wrongCount, lockedUntil: 0 });
+    throw badRequest(`Mật khẩu không đúng. Bạn còn ${PROFILE_PASSWORD_MAX_ATTEMPTS - wrongCount} lần thử.`, {
+      password: 'Mật khẩu không đúng',
+    });
+  }
+  profilePasswordAttempts.delete(account.user_id);
+
   const staffPatch = {};
   const accountPatch = {};
 
@@ -228,37 +276,172 @@ export const updateProfile = async (db, auth, body) => {
   };
 };
 
-export const changePassword = async (db, auth, body) => {
-  const { account } = await loadProfile(db, auth);
+export const requestPasswordChangeCode = async (db, auth, body) => {
+  const { account, staff } = await loadProfile(db, auth);
+  const accountEmail = String((staff?.email ?? account.email) ?? '').trim().toLowerCase();
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  if (!email || email !== accountEmail) {
+    throw badRequest('Không đúng email, vui lòng nhập lại.', {
+      email: 'Không đúng email',
+    });
+  }
+  const previous = passwordChangeCodes.get(account.user_id);
+  const now = Date.now();
+  if (previous && now - previous.sentAt < PASSWORD_CODE_RESEND_MS) {
+    throw new AppError(429, 'CODE_RESEND_TOO_SOON', 'Vui lòng đợi một phút trước khi yêu cầu mã mới.');
+  }
 
-  const currentPassword =
-    typeof body.currentPassword === 'string' ? body.currentPassword : '';
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  try {
+    await sendEmail({
+      to: accountEmail,
+      subject: 'Mã xác minh đổi mật khẩu Store Manager',
+      html: verificationCodeEmailHtml({ name: account.name, code }),
+      text: [
+        `Xin chào ${account.name},`,
+        '',
+        `Mã xác minh đổi mật khẩu của bạn là: ${code}`,
+        'Mã có hiệu lực trong 10 phút và chỉ dùng được một lần.',
+        'Nếu bạn không yêu cầu đổi mật khẩu, hãy bỏ qua email này.',
+      ].join('\n'),
+    });
+  } catch {
+    throw new AppError(503, 'EMAIL_DELIVERY_FAILED', 'Chưa gửi được email xác minh. Kiểm tra cấu hình SMTP rồi thử lại.');
+  }
+  passwordChangeCodes.set(account.user_id, {
+    codeHash: hashCode(code),
+    sentAt: now,
+    expiresAt: now + PASSWORD_CODE_TTL_MS,
+    attempts: 0,
+  });
+  return { data: null, message: `Đã gửi mã xác minh tới ${accountEmail}.` };
+};
+
+export const changePassword = async (db, auth, body) => {
+  const { account, staff } = await loadProfile(db, auth);
+  const accountEmail = String((staff?.email ?? account.email) ?? '').trim().toLowerCase();
+
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const verificationCode = typeof body.verificationCode === 'string'
+    ? body.verificationCode.trim()
+    : '';
 
   const fields = {};
-  if (!currentPassword) fields.currentPassword = 'Bắt buộc';
+  if (!email || email !== accountEmail) {
+    fields.email = 'Không đúng email, vui lòng nhập lại.';
+  }
+  if (!/^\d{6}$/.test(verificationCode)) fields.verificationCode = 'Nhập mã gồm 6 chữ số';
   if (!newPassword) fields.newPassword = 'Bắt buộc';
   else if (newPassword.length < MIN_PASSWORD_LENGTH) {
     fields.newPassword = `Ít nhất ${MIN_PASSWORD_LENGTH} ký tự`;
   }
   if (hasFields(fields)) throw badRequest('Vui lòng kiểm tra lại mật khẩu.', fields);
 
-  if (!verifyPassword(account.password_hash, currentPassword)) {
-    throw badRequest('Mật khẩu hiện tại không đúng.', {
-      currentPassword: 'Mật khẩu không đúng',
+  const challenge = passwordChangeCodes.get(account.user_id);
+  if (!challenge || challenge.expiresAt < Date.now()) {
+    passwordChangeCodes.delete(account.user_id);
+    throw badRequest('Mã xác minh đã hết hạn hoặc chưa được gửi. Hãy yêu cầu mã mới.', {
+      verificationCode: 'Mã hết hạn',
     });
   }
-  if (currentPassword === newPassword) {
-    throw badRequest('Mật khẩu mới phải khác mật khẩu hiện tại.', {
-      newPassword: 'Chọn mật khẩu khác',
-    });
+  challenge.attempts += 1;
+  if (challenge.codeHash !== hashCode(verificationCode)) {
+    if (challenge.attempts >= PASSWORD_CODE_MAX_ATTEMPTS) {
+      passwordChangeCodes.delete(account.user_id);
+    }
+    throw badRequest('Mã xác minh không đúng.', { verificationCode: 'Mã không đúng' });
   }
 
   await updateAccountByUserId(db, account.user_id, {
     passwordHash: hashPassword(newPassword),
   });
+  passwordChangeCodes.delete(account.user_id);
 
   return { data: null, message: 'Đã đổi mật khẩu đăng nhập' };
+};
+
+export const requestForgotPasswordCode = async (db, body) => {
+  const email = asText(body.email).toLowerCase();
+  if (!email || !EMAIL_PATTERN.test(email)) {
+    throw badRequest('Vui lòng nhập địa chỉ email hợp lệ.', { email: 'Email không hợp lệ' });
+  }
+  const account = await findAccountByEmail(db, email);
+  if (!account) {
+    throw badRequest('Không tìm thấy tài khoản với email này.', { email: 'Email không tồn tại' });
+  }
+
+  const previous = passwordChangeCodes.get(account.user_id);
+  const now = Date.now();
+  if (previous && now - previous.sentAt < PASSWORD_CODE_RESEND_MS) {
+    throw new AppError(429, 'CODE_RESEND_TOO_SOON', 'Vui lòng đợi một phút trước khi yêu cầu mã mới.');
+  }
+
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  try {
+    await sendEmail({
+      to: account.email,
+      subject: 'Mã xác minh đặt lại mật khẩu Store Manager',
+      html: verificationCodeEmailHtml({ name: account.name, code }),
+      text: [
+        `Xin chào ${account.name},`,
+        '',
+        `Mã xác minh đặt lại mật khẩu của bạn là: ${code}`,
+        'Mã có hiệu lực trong 10 phút và chỉ dùng được một lần.',
+        'Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này.',
+      ].join('\n'),
+    });
+  } catch {
+    throw new AppError(503, 'EMAIL_DELIVERY_FAILED', 'Chưa gửi được email xác minh. Kiểm tra cấu hình SMTP rồi thử lại.');
+  }
+  passwordChangeCodes.set(account.user_id, {
+    codeHash: hashCode(code),
+    sentAt: now,
+    expiresAt: now + PASSWORD_CODE_TTL_MS,
+    attempts: 0,
+  });
+  return { data: null, message: `Đã gửi mã xác minh tới ${account.email}.` };
+};
+
+export const resetForgotPassword = async (db, body) => {
+  const email = asText(body.email).toLowerCase();
+  const verificationCode = asText(body.verificationCode);
+  const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+
+  const fields = {};
+  if (!email || !EMAIL_PATTERN.test(email)) fields.email = 'Email không hợp lệ';
+  if (!/^\d{6}$/.test(verificationCode)) fields.verificationCode = 'Nhập mã gồm 6 chữ số';
+  if (!newPassword) fields.newPassword = 'Bắt buộc';
+  else if (newPassword.length < MIN_PASSWORD_LENGTH) {
+    fields.newPassword = `Ít nhất ${MIN_PASSWORD_LENGTH} ký tự`;
+  }
+  if (hasFields(fields)) throw badRequest('Vui lòng kiểm tra lại mật khẩu.', fields);
+
+  const account = await findAccountByEmail(db, email);
+  if (!account) {
+    throw badRequest('Không tìm thấy tài khoản với email này.', { email: 'Email không tồn tại' });
+  }
+  const challenge = passwordChangeCodes.get(account.user_id);
+  if (!challenge || challenge.expiresAt < Date.now()) {
+    passwordChangeCodes.delete(account.user_id);
+    throw badRequest('Mã xác minh đã hết hạn hoặc chưa được gửi. Hãy yêu cầu mã mới.', {
+      verificationCode: 'Mã hết hạn',
+    });
+  }
+  challenge.attempts += 1;
+  if (challenge.codeHash !== hashCode(verificationCode)) {
+    if (challenge.attempts >= PASSWORD_CODE_MAX_ATTEMPTS) {
+      passwordChangeCodes.delete(account.user_id);
+    }
+    throw badRequest('Mã xác minh không đúng.', { verificationCode: 'Mã không đúng' });
+  }
+
+  await updateAccountByUserId(db, account.user_id, {
+    passwordHash: hashPassword(newPassword),
+  });
+  passwordChangeCodes.delete(account.user_id);
+  profilePasswordAttempts.delete(account.user_id);
+  return { data: null, message: 'Đặt lại mật khẩu thành công. Vui lòng đăng nhập.' };
 };
 
 /**
