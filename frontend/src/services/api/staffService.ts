@@ -50,8 +50,8 @@ export const staffService = {
       return {
         staff: created,
         message: input.password?.trim()
-          ? `Đã tạo tài khoản đăng nhập cho ${created.name}`
-          : `Đã tạo tài khoản đăng nhập cho ${created.name} (mật khẩu mặc định 123456)`,
+          ? `Đã tạo tài khoản cho ${created.name}; thông tin đăng nhập sẽ được gửi qua email.`
+          : `Đã tạo tài khoản cho ${created.name}; hệ thống sẽ gửi mật khẩu tạm qua email.`,
       };
     }
 

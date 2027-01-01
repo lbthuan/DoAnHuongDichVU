@@ -26,11 +26,13 @@ export interface UpdateProfileInput {
   name?: string;
   phone?: string;
   email?: string;
+  password: string;
 }
 
 export interface ChangePasswordInput {
-  currentPassword: string;
+  email: string;
   newPassword: string;
+  verificationCode: string;
 }
 
 const MOCK_USERS: Record<string, User> = {
@@ -139,9 +141,13 @@ export const authService = {
     input: UpdateProfileInput
   ): Promise<{ user: UserProfile; message?: string }> {
     if (USE_MOCK) {
+      if (!input.password.trim()) {
+        throw new Error('Vui lòng nhập đúng mật khẩu hiện tại để lưu thay đổi.');
+      }
+      const { password: _password, ...changes } = input;
       const profile = await authService.getProfile();
       return {
-        user: { ...profile, ...input },
+        user: { ...profile, ...changes },
         message: 'Đã cập nhật thông tin cá nhân',
       };
     }
@@ -155,6 +161,9 @@ export const authService = {
 
   async changePassword(input: ChangePasswordInput): Promise<{ message?: string }> {
     if (USE_MOCK) {
+      if (input.email.trim().toLowerCase() !== mockCurrentUser.email.toLowerCase()) {
+        throw new Error('Không đúng email, vui lòng nhập lại.');
+      }
       if (input.newPassword.length < 6) {
         throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự.');
       }
@@ -163,6 +172,52 @@ export const authService = {
     const { message } = await requestJson<unknown>(
       SERVICE_URLS.AUTH,
       '/api/auth/change-password',
+      { method: 'POST', body: input }
+    );
+    return { message };
+  },
+
+  async requestPasswordChangeCode(email: string): Promise<{ message?: string }> {
+    if (USE_MOCK) {
+      if (email.trim().toLowerCase() !== mockCurrentUser.email.toLowerCase()) {
+        throw new Error('Không đúng email, vui lòng nhập lại.');
+      }
+      return { message: 'Mã xác minh mẫu đã gửi tới email tài khoản.' };
+    }
+    const { message } = await requestJson<unknown>(
+      SERVICE_URLS.AUTH,
+      '/api/auth/change-password/code',
+      { method: 'POST', body: { email } }
+    );
+    return { message };
+  },
+
+  async requestForgotPasswordCode(email: string): Promise<{ message?: string }> {
+    if (USE_MOCK) {
+      return { message: 'Mã xác minh mẫu đã gửi tới email.' };
+    }
+    const { message } = await requestJson<unknown>(
+      SERVICE_URLS.AUTH,
+      '/api/auth/forgot-password/code',
+      { method: 'POST', body: { email } }
+    );
+    return { message };
+  },
+
+  async resetForgotPassword(input: {
+    email: string;
+    verificationCode: string;
+    newPassword: string;
+  }): Promise<{ message?: string }> {
+    if (USE_MOCK) {
+      if (input.newPassword.length < 6) {
+        throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự.');
+      }
+      return { message: 'Đặt lại mật khẩu thành công. Vui lòng đăng nhập.' };
+    }
+    const { message } = await requestJson<unknown>(
+      SERVICE_URLS.AUTH,
+      '/api/auth/forgot-password',
       { method: 'POST', body: input }
     );
     return { message };

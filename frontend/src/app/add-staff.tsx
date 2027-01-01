@@ -180,10 +180,10 @@ export default function AddStaffScreen() {
               label="Mật khẩu đăng nhập"
               value={password}
               onChangeText={setPassword}
-              placeholder="Để trống dùng mật khẩu mặc định 123456"
+              placeholder="Để trống để hệ thống tạo mật khẩu tạm"
               isPassword
               autoCapitalize="none"
-              hint="Để trống, hệ thống dùng mật khẩu mặc định 123456."
+              hint="Nếu nhập mật khẩu, email tài khoản sẽ gửi mật khẩu này. Nếu để trống, hệ thống tự tạo mật khẩu tạm an toàn."
             />
 
             <View>
@@ -272,8 +272,7 @@ export default function AddStaffScreen() {
             <View style={styles.bannerText}>
               <Text style={styles.bannerTitle}>Tài khoản đăng nhập</Text>
               <Text style={styles.bannerDescription}>
-                Tài khoản được tạo với mật khẩu mặc định 123456. Nhân viên nên đổi mật khẩu ở mục
-                Cá nhân sau khi đăng nhập.
+                Thông tin đăng nhập và mật khẩu tạm sẽ được gửi tới email đã nhập sau khi tạo tài khoản.
               </Text>
             </View>
           </View>
@@ -290,18 +289,20 @@ export default function AddStaffScreen() {
             <Text style={styles.submitText}>Tạo tài khoản nhân viên</Text>
           </TouchableOpacity>
           <Text style={styles.footerNote} numberOfLines={1}>
-            Mật khẩu mặc định 123456 · Đăng nhập bằng {email.trim() || 'email nhân viên'}
+            Thông tin đăng nhập gửi tới {email.trim() || 'email nhân viên'}
           </Text>
         </View>
       </KeyboardAvoidingView>
 
       {/* Chọn chi nhánh */}
       <Modal visible={branchPickerVisible} transparent animationType="fade">
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setBranchPickerVisible(false)}
-        >
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={1}
+            onPress={() => setBranchPickerVisible(false)}
+            accessibilityLabel="Đóng danh sách chi nhánh"
+          />
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Chọn chi nhánh làm việc</Text>
             <Text style={styles.branchModalHint}>
@@ -373,7 +374,7 @@ export default function AddStaffScreen() {
               <Text style={styles.branchDoneText}>Xong</Text>
             </TouchableOpacity>
           </View>
-        </TouchableOpacity>
+        </View>
       </Modal>
     </SafeAreaView>
   );
