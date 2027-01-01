@@ -27,8 +27,9 @@ import { ALL_BRANCHES, InlineBranchPicker } from '../../../components/common/Inl
 import { OrderCard } from '../../../components/orders/OrderCard';
 import { OrderDetailModal } from '../../../components/orders/OrderDetailModal';
 
-type DateFilter = 'TODAY' | 'THIS_WEEK' | 'THIS_MONTH' | 'THIS_YEAR';
+type DateFilter = 'TODAY' | 'THIS_WEEK' | 'THIS_MONTH' | 'THIS_YEAR' | 'YEAR';
 type StatusFilter = 'ALL' | OrderStatus;
+type OrderView = 'CURRENT' | 'HISTORY';
 
 /** Số đơn mỗi trang — bấm "Tải thêm" để lấy trang kế tiếp từ server */
 const PAGE_SIZE = 20;
@@ -52,7 +53,10 @@ export default function OrdersScreen() {
   const { showError } = useToast();
   /** Chi nhánh đang xem đơn: id chi nhánh hoặc 'ALL' cho toàn hệ thống */
   const [branchFilter, setBranchFilter] = useState<string>(currentBranch.id);
+  const [orderView, setOrderView] = useState<OrderView>('CURRENT');
   const [dateFilter, setDateFilter] = useState<DateFilter>('TODAY');
+  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+  const [yearPickerVisible, setYearPickerVisible] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [cashierFilter, setCashierFilter] = useState<string>('ALL');
   const [cashierPickerVisible, setCashierPickerVisible] = useState(false);
@@ -62,7 +66,15 @@ export default function OrdersScreen() {
 
   const targetBranchId = branchFilter === ALL_BRANCHES ? undefined : branchFilter;
   /** Đổi bộ lọc = đổi key → danh sách cũ không còn dùng, hiện trạng thái đang tải */
-  const requestKey = `${targetBranchId ?? 'ALL'}|${dateFilter}|${statusFilter}|${cashierFilter}`;
+  const requestKey = `${targetBranchId ?? 'ALL'}|${dateFilter}|${dateFilter === 'YEAR' ? selectedYear : ''}|${statusFilter}|${cashierFilter}`;
+  const visibleDateOptions =
+    orderView === 'HISTORY'
+      ? [...DATE_OPTIONS.slice(0, 3), { key: 'YEAR' as const, label: 'Chọn năm' }]
+      : DATE_OPTIONS.slice(0, 3).concat({ key: 'THIS_YEAR', label: 'Năm nay' });
+  const availableYears = Array.from(
+    { length: Math.max(1, new Date().getFullYear() - 1999) },
+    (_, index) => new Date().getFullYear() - index
+  );
 
   /**
    * Kết quả tải từ server kèm key bộ lọc. Không setState đồng bộ trong effect:
@@ -90,13 +102,14 @@ export default function OrdersScreen() {
     (nextPage: number) =>
       orderService.getOrders({
         branchId: targetBranchId,
-        period: dateFilter,
+        period: dateFilter === 'YEAR' ? undefined : dateFilter,
+        year: dateFilter === 'YEAR' ? selectedYear : undefined,
         status: statusFilter,
         cashierId: cashierFilter === 'ALL' ? undefined : cashierFilter,
         page: nextPage,
         limit: PAGE_SIZE,
       }),
-    [targetBranchId, dateFilter, statusFilter, cashierFilter]
+    [targetBranchId, dateFilter, selectedYear, statusFilter, cashierFilter]
   );
 
   useEffect(() => {
@@ -240,6 +253,20 @@ export default function OrdersScreen() {
           right={<NotificationBell />}
         />
 
+        <SegmentedTabs
+          options={[
+            { key: 'CURRENT', label: 'Đơn hiện tại' },
+            { key: 'HISTORY', label: 'Lịch sử đơn hàng' },
+          ]}
+          selected={orderView}
+          onSelect={(view) => {
+            setOrderView(view);
+            setDateFilter(view === 'HISTORY' ? 'YEAR' : 'TODAY');
+            setStatusFilter('ALL');
+            setCashierFilter('ALL');
+          }}
+        />
+
         <View style={styles.summaryCard}>
           <View>
             <Text style={styles.summaryLabel}>
@@ -254,7 +281,22 @@ export default function OrdersScreen() {
           </View>
         </View>
 
-        <SegmentedTabs options={DATE_OPTIONS} selected={dateFilter} onSelect={setDateFilter} />
+        {orderView === 'HISTORY' && (
+          <Text style={styles.historyHint}>
+            Đang xem đơn năm {selectedYear}. Chọn năm khác để tra cứu lịch sử.
+          </Text>
+        )}
+        <SegmentedTabs
+          options={visibleDateOptions}
+          selected={dateFilter}
+          onSelect={(filter) => {
+            if (filter === 'YEAR') {
+              setYearPickerVisible(true);
+              return;
+            }
+            setDateFilter(filter);
+          }}
+        />
 
         <FilterChips options={STATUS_OPTIONS} selected={statusFilter} onSelect={setStatusFilter} />
 
@@ -378,6 +420,42 @@ export default function OrdersScreen() {
         </View>
       </Modal>
 
+      <Modal
+        visible={yearPickerVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setYearPickerVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.cashierModal}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Chọn năm</Text>
+              <TouchableOpacity onPress={() => setYearPickerVisible(false)} hitSlop={10}>
+                <Ionicons name="close" size={22} color={Colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.cashierList} keyboardShouldPersistTaps="handled">
+              {availableYears.map((year) => (
+                <TouchableOpacity
+                  key={year}
+                  style={styles.cashierOption}
+                  onPress={() => {
+                    setSelectedYear(year);
+                    setDateFilter('YEAR');
+                    setYearPickerVisible(false);
+                  }}
+                >
+                  <Text style={styles.cashierOptionText}>Năm {year}</Text>
+                  {selectedYear === year && (
+                    <Ionicons name="checkmark" size={19} color={Colors.primary} />
+                  )}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
       <OrderDetailModal
         order={selectedOrder}
         onClose={() => setSelectedOrderId(null)}
@@ -414,6 +492,12 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.04,
     shadowRadius: 6,
     elevation: 2,
+  },
+  historyHint: {
+    marginHorizontal: 20,
+    marginBottom: 10,
+    color: Colors.textSecondary,
+    fontSize: 13,
   },
   summaryDivider: {
     width: 1,

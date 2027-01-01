@@ -7,6 +7,7 @@ import { SERVICE_URLS, USE_MOCK } from './config';
 export interface GetOrdersParams {
   branchId?: string;
   period?: 'TODAY' | 'THIS_WEEK' | 'THIS_MONTH' | 'THIS_YEAR';
+  year?: number;
   status?: OrderStatus | 'ALL';
   cashierId?: string;
   page?: number;
@@ -17,6 +18,9 @@ export const orderService = {
   async getOrders(params: GetOrdersParams = {}): Promise<Order[]> {
     if (USE_MOCK) {
       const matchesPeriod = (createdAt: string): boolean => {
+        if (params.year !== undefined) {
+          return new Date(createdAt).getFullYear() === params.year;
+        }
         if (!params.period) return true;
         if (params.period === 'TODAY') return isToday(createdAt);
         if (params.period === 'THIS_WEEK') return isWithinLastDays(createdAt, 7);
@@ -49,6 +53,7 @@ export const orderService = {
       params: {
         branchId: params.branchId,
         period: params.period,
+        year: params.year,
         status: params.status === 'ALL' ? undefined : params.status,
         cashierId: params.cashierId,
         page: params.page,

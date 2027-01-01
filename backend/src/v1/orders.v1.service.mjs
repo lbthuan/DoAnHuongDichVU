@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { withTransaction } from '../db/connection.mjs';
 import { canAccessBranch, isSystemAdmin } from '../middleware/auth.mjs';
 import { findBranch } from '../repositories/catalog.repository.mjs';
+import { notifyBranchMembers } from '../repositories/notifications.repository.mjs';
 import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
 import { callInternalService } from './httpClient.mjs';
@@ -379,6 +380,19 @@ export const createOrder = async (db, req, auth, idempotencyKey, body, query = {
       // Bước 6 (UC-10 mục 6): Chuyển trạng thái đơn hàng sang COMPLETED
       await db.run("UPDATE orders SET status = N'COMPLETED' WHERE id = ?", orderId);
 
+      // Báo cho nhân viên của chi nhánh và toàn bộ Admin khi bán hàng hoàn tất.
+      notifyBranchMembers(db, [storeId], {
+        type: 'ORDER',
+        title: 'Đơn hàng mới',
+        message: `Đơn ${orderCode} vừa hoàn tất, tổng tiền ${new Intl.NumberFormat('vi-VN').format(totalAmount)}đ.`,
+        targetPath: '/(tabs)/orders',
+        entityType: 'ORDER',
+        entityId: orderId,
+        eventKey: 'ORDER_COMPLETED',
+      }).catch((err) => {
+        console.error(`[order] Không thể gửi thông báo đơn hàng (${orderId}): ${err.message}`);
+      });
+
       // Bước 7 (UC-10 mục 7): Phát sự kiện bất đồng bộ `order.completed` qua RabbitMQ (không chặn đơn hàng nếu broker lỗi)
       const eventPayload = {
         eventId: `evt_${crypto.randomUUID()}`,
@@ -572,6 +586,18 @@ export const cancelOrderV1 = async (db, req, auth, orderId, idempotencyKey, body
         new Date(),
         order.orderId
       );
+
+      notifyBranchMembers(db, [order.storeId], {
+        type: 'ORDER',
+        title: 'Đơn hàng đã bị hủy',
+        message: `Đơn ${order.code} đã bị hủy. Lý do: ${reason}`,
+        targetPath: '/(tabs)/orders',
+        entityType: 'ORDER',
+        entityId: order.orderId,
+        eventKey: 'ORDER_CANCELLED',
+      }).catch((err) => {
+        console.error(`[order] Không thể gửi thông báo hủy đơn (${order.orderId}): ${err.message}`);
+      });
 
       return {
         data: await loadOrderV1(db, order.orderId),
