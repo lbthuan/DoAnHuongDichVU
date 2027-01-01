@@ -6,7 +6,7 @@
 import { config } from './config.mjs';
 import { getDatabase } from './db/connection.mjs';
 import { createRouter } from './http/router.mjs';
-import { corsHeaders, sendError, sendJson, sendSuccess } from './http/respond.mjs';
+import { corsHeaders, sendError, sendJson, sendSuccess, sendXml, soapFaultXml } from './http/respond.mjs';
 import { authenticate, assertRequestPermission, isSystemAdmin } from './middleware/auth.mjs';
 import { AppError, forbidden, unauthorized } from './utils/errors.mjs';
 
@@ -40,6 +40,7 @@ export const createApp = ({ name, registerRoutes }) => {
       (req.url ?? '').startsWith('/api/v1/') ||
       (req.url ?? '') === '/api/v1' ||
       (req.url ?? '').startsWith('/internal/');
+    let isSoap = false;
 
     try {
       let url;
@@ -49,6 +50,7 @@ export const createApp = ({ name, registerRoutes }) => {
         throw new AppError(400, 'VALIDATION_ERROR', 'Đường dẫn không hợp lệ.');
       }
       const { pathname } = url;
+      isSoap = pathname === '/soap' || pathname.startsWith('/soap/');
       const useV1Envelope =
         pathname.startsWith('/api/v1/') ||
         pathname === '/api/v1' ||
@@ -130,6 +132,11 @@ export const createApp = ({ name, registerRoutes }) => {
         throw error;
       }
 
+      if (result && typeof result.xml === 'string') {
+        sendXml(res, result.status ?? 200, result.xml, origin);
+        return;
+      }
+
       if (useV1Envelope) {
         const out = result ?? { data: null };
         sendJson(
@@ -147,6 +154,20 @@ export const createApp = ({ name, registerRoutes }) => {
         sendSuccess(res, result ?? { data: null }, origin);
       }
     } catch (error) {
+      if (isSoap) {
+        const isAppError = error instanceof AppError;
+        if (!isAppError) console.error('[backend] Lỗi không mong muốn:', error);
+        sendXml(
+          res,
+          isAppError ? error.status : 500,
+          soapFaultXml(
+            isAppError ? error.message : 'Máy chủ gặp lỗi không mong muốn.',
+            isAppError && error.status < 500 ? 'soapenv:Client' : 'soapenv:Server'
+          ),
+          origin
+        );
+        return;
+      }
       if (isSoaV1) {
         const isAppError = error instanceof AppError;
         if (!isAppError) console.error('[backend] Lỗi không mong muốn:', error);

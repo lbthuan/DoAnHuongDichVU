@@ -1,5 +1,27 @@
 /* Trang Sản phẩm & Danh mục (M8) — dùng chung biến màu của admin.css / pos.css */
 
+.product-thumb {
+  max-width: 64px;
+  max-height: 64px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.admin-table th:first-child,
+.admin-table td:first-child {
+  width: 72px;
+  padding-left: 4px;
+}
+
+.admin-muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .inventory-form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));

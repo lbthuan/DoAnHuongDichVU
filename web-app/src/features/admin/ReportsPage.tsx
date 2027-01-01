@@ -96,7 +96,7 @@ const ReportChart: React.FC<{ report: RevenueReport }> = ({ report }) => {
 };
 
 export const ReportsPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
 
   const [stores, setStores] = useState<Store[]>([]);
@@ -206,9 +206,21 @@ export const ReportsPage: React.FC = () => {
             <Link className="admin-link" to="/catalog-inventory/audits">
               Kiểm kê
             </Link>
+            <Link className="admin-link" to="/admin/invoice-logs">
+              Log hoá đơn
+            </Link>
+            <Link className="admin-link" to="/admin/users">
+              Người dùng
+            </Link>
+            <Link className="admin-link" to="/notifications">
+              Thông báo
+            </Link>
             <Link className="admin-link" to="/pos">
               ← Về quầy bán hàng
             </Link>
+            <button type="button" className="admin-link" onClick={() => void logout()}>
+              Đăng xuất
+            </button>
           </nav>
         </div>
 

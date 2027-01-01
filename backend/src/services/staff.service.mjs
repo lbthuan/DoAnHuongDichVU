@@ -1,9 +1,14 @@
 /** Service nhân viên: CRUD, phân quyền, khoá/mở khoá, xoá mềm + tài khoản. */
 import { withTransaction } from '../db/connection.mjs';
 import { randomBytes } from 'node:crypto';
-import { assertCanWrite, effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';
+import {
+  assertCanWrite,
+  canAccessBranch,
+  effectiveBranchId,
+  isSystemAdmin,
+} from '../middleware/auth.mjs';
 import { AppError, badRequest, hasFields, notFound } from '../utils/errors.mjs';
-import { hashPassword } from '../utils/password.mjs';
+import { generateTemporaryPassword, hashPassword } from '../utils/password.mjs';
 import { newId } from '../utils/ids.mjs';
 import { listBranchesByIds } from '../repositories/catalog.repository.mjs';
 import { notifyAccount } from '../repositories/notifications.repository.mjs';
@@ -32,6 +37,7 @@ import {
   replaceStaffBranchIds,
   softDeleteStaff,
   updateAccountByStaffId,
+  updateAccountByUserId,
   updateStaffRow,
 } from '../repositories/staff.repository.mjs';
 
@@ -89,6 +95,18 @@ const assertManagerMayManageMember = (auth, row, branchIds = [row.branch_id]) =>
 export const list = async (db, auth, query) => ({
   data: await listStaff(db, effectiveBranchId(auth, query.branchId)),
 });
+
+/** Chi tiết một nhân viên: Admin hoặc người thuộc chi nhánh được phân công của nhân viên đó. */
+export const getById = async (db, auth, staffId) => {
+  const row = await findStaffRow(db, staffId);
+  if (!row || row.deleted_at) throw notFound('Không tìm thấy nhân viên.');
+  const branchIds = await getStaffBranchIds(db, staffId);
+  const memberBranches = branchIds.length > 0 ? branchIds : [row.branch_id];
+  if (!isSystemAdmin(auth) && !memberBranches.some((branchId) => canAccessBranch(auth, branchId))) {
+    throw new AppError(403, 'FORBIDDEN', 'Bạn chỉ xem được nhân viên chi nhánh của mình.');
+  }
+  return { data: await findStaff(db, staffId) };
+};
 
 export const create = async (db, auth, body) => {
   if (!isEmailConfigured()) {
@@ -403,11 +421,20 @@ export const resetPassword = async (db, auth, staffId) => {
   const row = await findStaffRow(db, staffId);
   if (!row || row.deleted_at) throw notFound('Không tìm thấy nhân viên.');
   assertManagerMayManageMember(auth, row, await getStaffBranchIds(db, staffId));
-  if (!isEmailConfigured()) {
-    throw new AppError(503, 'EMAIL_NOT_CONFIGURED', 'Chưa cấu hình SMTP để gửi mật khẩu đặt lại.');
-  }
   const account = await findAccountByStaffId(db, staffId);
   if (!account) throw notFound('Không tìm thấy tài khoản đăng nhập.');
+  if (!isEmailConfigured()) {
+    // Không có cấu hình SMTP: sinh mật khẩu tạm ngẫu nhiên, lưu bản băm và
+    // trả mật khẩu tạm đúng một lần trong phản hồi để Admin gửi lại nhân viên.
+    const nextPassword = generateTemporaryPassword();
+    await updateAccountByUserId(db, account.user_id, {
+      passwordHash: hashPassword(nextPassword),
+    });
+    return {
+      data: { id: staffId, temporaryPassword: nextPassword },
+      message: `Đã đặt lại mật khẩu cho ${row.name}. Mật khẩu tạm: ${nextPassword} (chỉ hiện một lần)`,
+    };
+  }
   const nextPassword = temporaryPassword();
   await updateAccountByStaffId(db, staffId, { passwordHash: hashPassword(nextPassword) });
   try {

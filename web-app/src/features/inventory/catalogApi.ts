@@ -119,6 +119,35 @@ export const updateProductStatus = async (
   return res.data;
 };
 
+export const deleteProduct = async (sku: string): Promise<void> => {
+  await requestV1(`/api/v1/products/${encodeURIComponent(sku)}`, {
+    method: 'DELETE',
+  });
+};
+
+export const getProductImage = async (sku: string): Promise<string | null> => {
+  const res = await requestV1<{ mimeType?: string; base64?: string } | string | null>(
+    `/api/v1/products/${encodeURIComponent(sku)}/image`
+  );
+  const data = res.data;
+  if (!data) return null;
+  if (typeof data === 'string') return data;
+  if (data.mimeType && data.base64) {
+    return `data:${data.mimeType};base64,${data.base64}`;
+  }
+  return null;
+};
+
+export const updateProductPrice = async (
+  sku: string,
+  price: number
+): Promise<void> => {
+  await requestV1(`/api/v1/products/${encodeURIComponent(sku)}/price`, {
+    method: 'PATCH',
+    body: { price },
+  });
+};
+
 export const listCategories = async (
   keyword = ''
 ): Promise<{ items: Category[]; total: number }> => {

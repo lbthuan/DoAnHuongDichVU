@@ -14,6 +14,18 @@ export const hashPassword = (password) => {
   return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
 };
 
+const TEMP_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+const TEMP_PASSWORD_LENGTH = 8;
+
+/** Tạo mật khẩu tạm ngẫu nhiên 8 ký tự (bỏ ký tự dễ nhầm 0/O/1/l/I). */
+export const generateTemporaryPassword = (length = TEMP_PASSWORD_LENGTH) => {
+  let password = '';
+  for (let index = 0; index < length; index += 1) {
+    password += TEMP_PASSWORD_ALPHABET[crypto.randomInt(TEMP_PASSWORD_ALPHABET.length)];
+  }
+  return password;
+};
+
 export const verifyPassword = (stored, password) => {
   if (typeof stored !== 'string') return false;
   const [scheme, saltHex, hashHex] = stored.split('$');
