@@ -244,6 +244,10 @@ export const updateAccountByStaffId = async (db, staffId, patch) => {
     sets.push('role = ?');
     params.push(patch.role);
   }
+  if (patch.passwordHash !== undefined) {
+    sets.push('password_hash = ?');
+    params.push(patch.passwordHash);
+  }
   if (patch.branchId !== undefined) {
     sets.push('branch_id = ?');
     params.push(patch.branchId);

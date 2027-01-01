@@ -1,14 +1,16 @@
 /** Service nhân viên: CRUD, phân quyền, khoá/mở khoá, xoá mềm + tài khoản. */
 import { withTransaction } from '../db/connection.mjs';
+import { randomBytes } from 'node:crypto';
 import { assertCanWrite, effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';
 import { AppError, badRequest, hasFields, notFound } from '../utils/errors.mjs';
 import { hashPassword } from '../utils/password.mjs';
 import { newId } from '../utils/ids.mjs';
 import { listBranchesByIds } from '../repositories/catalog.repository.mjs';
 import { notifyAccount } from '../repositories/notifications.repository.mjs';
+import { isEmailConfigured, sendEmail } from './email.service.mjs';
+import { credentialsEmailHtml } from './email.templates.mjs';
 import {
   accountRoleOf,
-  DEFAULT_STAFF_PASSWORD,
   PERMISSION_KEYS,
   ROLE_PRESETS,
   roleKeyOf,
@@ -35,6 +37,24 @@ import {
 
 const asText = (value) => (typeof value === 'string' ? value.trim() : '');
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const temporaryPassword = () => randomBytes(12).toString('base64url');
+
+const sendCredentialsEmail = async ({ name, email, password, subject }) =>
+  sendEmail({
+    to: email,
+    subject,
+    html: credentialsEmailHtml({ name, email, password }),
+    text: [
+      `Xin chào ${name},`,
+      '',
+      'Tài khoản Store Manager của bạn đã sẵn sàng.',
+      `Email đăng nhập: ${email}`,
+      `Mật khẩu tạm thời: ${password}`,
+      '',
+      'Vui lòng đăng nhập và đổi mật khẩu ngay sau lần đăng nhập đầu tiên.',
+      'Nếu bạn không mong đợi email này, hãy liên hệ quản trị viên cửa hàng.',
+    ].join('\n'),
+  });
 
 
 const normalizePermissions = (input, fallback) =>
@@ -71,6 +91,9 @@ export const list = async (db, auth, query) => ({
 });
 
 export const create = async (db, auth, body) => {
+  if (!isEmailConfigured()) {
+    throw new AppError(503, 'EMAIL_NOT_CONFIGURED', 'Chưa cấu hình SMTP. Hãy cấu hình email trước khi tạo tài khoản nhân viên.');
+  }
   const name = asText(body.name);
   const email = asText(body.email).toLowerCase();
   const phone = asText(body.phone);
@@ -118,6 +141,7 @@ export const create = async (db, auth, body) => {
   }
 
   const roleKey = roleKeyOf(role);
+  const initialPassword = rawPassword || temporaryPassword();
   const permissions = normalizePermissions(
     isSystemAdmin(auth) ? body.permissions : null,
     ROLE_PRESETS[roleKey]
@@ -126,7 +150,7 @@ export const create = async (db, auth, body) => {
   if (roleKey !== 'MANAGER') permissions.staff = false;
   if (roleKey !== 'MANAGER') permissions.pricing = false;
 
-  return withTransaction(async (tx) => {
+  const created = await withTransaction(async (tx) => {
     const id = newId('st');
     await insertStaff(tx, {
       id,
@@ -154,18 +178,29 @@ export const create = async (db, auth, body) => {
       staffId: member.id,
       name: member.name,
       email: member.email,
-      passwordHash: hashPassword(rawPassword || DEFAULT_STAFF_PASSWORD),
+      passwordHash: hashPassword(initialPassword),
       role: accountRoleOf(role),
       branchId: member.branchId,
     });
 
-    return {
-      data: member,
-      message: rawPassword
-        ? `Đã tạo tài khoản đăng nhập cho ${member.name}`
-        : `Đã tạo tài khoản đăng nhập cho ${member.name} (mật khẩu mặc định ${DEFAULT_STAFF_PASSWORD})`,
-    };
+    return member;
   });
+  try {
+    await sendCredentialsEmail({
+      name: created.name,
+      email: created.email,
+      password: initialPassword,
+      subject: 'Tài khoản Store Manager của bạn',
+    });
+    return { data: created, message: `Đã tạo tài khoản và gửi thông tin đăng nhập tới ${created.email}.` };
+  } catch (error) {
+    console.error('[email] Could not send new staff credentials:', error?.message ?? error);
+    await withTransaction(async (tx) => {
+      await deleteAccountByStaffId(tx, created.id);
+      await softDeleteStaff(tx, created.id, new Date());
+    });
+    throw new AppError(503, 'EMAIL_DELIVERY_FAILED', 'Không gửi được email tài khoản; nhân viên chưa được tạo. Kiểm tra SMTP rồi thử lại.');
+  }
 };
 
 export const update = async (db, auth, staffId, body) => {
@@ -368,10 +403,26 @@ export const resetPassword = async (db, auth, staffId) => {
   const row = await findStaffRow(db, staffId);
   if (!row || row.deleted_at) throw notFound('Không tìm thấy nhân viên.');
   assertManagerMayManageMember(auth, row, await getStaffBranchIds(db, staffId));
-  // No email delivery is configured. Do not silently reset to a known password.
+  if (!isEmailConfigured()) {
+    throw new AppError(503, 'EMAIL_NOT_CONFIGURED', 'Chưa cấu hình SMTP để gửi mật khẩu đặt lại.');
+  }
   const account = await findAccountByStaffId(db, staffId);
   if (!account) throw notFound('Không tìm thấy tài khoản đăng nhập.');
-  throw new AppError(501, 'PASSWORD_RESET_UNAVAILABLE', 'Chức năng gửi email đặt lại mật khẩu chưa được cấu hình.');
+  const nextPassword = temporaryPassword();
+  await updateAccountByStaffId(db, staffId, { passwordHash: hashPassword(nextPassword) });
+  try {
+    await sendCredentialsEmail({
+      name: row.name,
+      email: row.email,
+      password: nextPassword,
+      subject: 'Đặt lại mật khẩu Store Manager',
+    });
+    return { data: null, message: `Đã đặt lại mật khẩu và gửi tới ${row.email}.` };
+  } catch (error) {
+    console.error('[email] Could not send reset password:', error?.message ?? error);
+    await updateAccountByStaffId(db, staffId, { passwordHash: account.password_hash });
+    throw new AppError(503, 'EMAIL_DELIVERY_FAILED', 'Không gửi được email đặt lại; mật khẩu cũ vẫn còn hiệu lực. Kiểm tra SMTP rồi thử lại.');
+  }
 };
 
 export const remove = async (db, auth, staffId) =>

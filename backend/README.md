@@ -21,6 +21,10 @@ backend từ `frontend/.env.local`:
 EXPO_PUBLIC_API_URL=http://localhost:5000
 ```
 
+## Email SMTP
+
+Email chào mừng nhân viên, email đặt lại mật khẩu và mã xác minh đổi mật khẩu dùng SMTP cấu hình trong `backend/.env`. Sao chép các biến `SMTP_*` từ `.env.example`; ví dụ Gmail cần bật xác minh 2 bước và dùng App Password cho `SMTP_PASSWORD`. Mã đổi mật khẩu hết hạn sau 10 phút, chỉ dùng một lần và giới hạn 5 lần nhập sai.
+
 ## CSDL
 
 | | |

@@ -415,7 +415,7 @@ export default function StaffDetailScreen() {
               <AccountRow
                 icon="key-outline"
                 title="Mật khẩu đăng nhập"
-                description="Chưa cấu hình gửi email — nhờ Admin đặt lại qua backend"
+                description="Gửi mật khẩu tạm mới tới email đăng nhập của nhân viên"
               />
               <View style={styles.divider} />
               <AccountRow

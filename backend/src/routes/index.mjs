@@ -49,6 +49,8 @@ export const ENDPOINTS = [
   'GET    /api/auth/profile',
   'PATCH  /api/auth/profile',
   'POST   /api/auth/change-password',
+  'POST   /api/auth/forgot-password/code',
+  'POST   /api/auth/forgot-password',
   'GET    /api/branches',
   'GET    /api/dashboard/overview',
   'GET    /api/dashboard/revenue-chart',

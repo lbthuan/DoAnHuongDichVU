@@ -26,9 +26,28 @@ export const registerAuthRoutes = (router) => {
   );
 
   router.post(
+    '/api/auth/change-password/code',
+    async ({ db, auth, req }) =>
+      authService.requestPasswordChangeCode(db, auth, await readJsonBody(req)),
+    { permission: null }
+  );
+
+  router.post(
     '/api/auth/change-password',
     async ({ db, auth, req }) => authService.changePassword(db, auth, await readJsonBody(req)),
     { permission: null }
+  );
+
+  router.post(
+    '/api/auth/forgot-password/code',
+    async ({ db, req }) => authService.requestForgotPasswordCode(db, await readJsonBody(req)),
+    { public: true }
+  );
+
+  router.post(
+    '/api/auth/forgot-password',
+    async ({ db, req }) => authService.resetForgotPassword(db, await readJsonBody(req)),
+    { public: true }
   );
 
   // Danh sách chi nhánh cần cho mọi bộ lọc — chỉ cần đăng nhập, vẫn bị giới hạn

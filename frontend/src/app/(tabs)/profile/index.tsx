@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -14,7 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../../constants/Colors';
 import { useApp } from '../../../context/AppContext';
-import { authService, UserProfile } from '../../../services/api';
+import { ApiError, authService, UserProfile } from '../../../services/api';
 import { ScreenHeader } from '../../../components/common/ScreenHeader';
 import { FormField } from '../../../components/staff/FormField';
 import { formatDate } from '../../../utils/format';
@@ -33,7 +34,14 @@ const initialsOf = (name: string): string => {
 };
 
 export default function ProfileScreen() {
-  const { currentUser, allBranches, logout, updateProfile, changePassword } = useApp();
+  const { currentUser, allBranches, logout, updateProfile, changePassword, requestPasswordChangeCode } = useApp();
+
+  const confirmLogout = () => {
+    Alert.alert('Đăng xuất', 'Bạn chắc chắn muốn đăng xuất không?', [
+      { text: 'Hủy', style: 'cancel' },
+      { text: 'Đăng xuất', style: 'destructive', onPress: logout },
+    ]);
+  };
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -43,13 +51,21 @@ export default function ProfileScreen() {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [profilePassword, setProfilePassword] = useState('');
+  const [profileError, setProfileError] = useState('');
 
   const [passwordVisible, setPasswordVisible] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
+  const [passwordStep, setPasswordStep] = useState<'email' | 'change'>('email');
+  const [passwordEmail, setPasswordEmail] = useState('');
+  const [verificationCode, setVerificationCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+  const [sendingPasswordCode, setSendingPasswordCode] = useState(false);
+  const [passwordCodeSent, setPasswordCodeSent] = useState(false);
+  const [passwordCodeExpiresAt, setPasswordCodeExpiresAt] = useState<number | null>(null);
+  const [passwordCodeSecondsLeft, setPasswordCodeSecondsLeft] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -69,6 +85,16 @@ export default function ProfileScreen() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!passwordCodeExpiresAt) return;
+    const updateCountdown = () => {
+      setPasswordCodeSecondsLeft(Math.max(0, Math.ceil((passwordCodeExpiresAt - Date.now()) / 1000)));
+    };
+    updateCountdown();
+    const timer = setInterval(updateCountdown, 1000);
+    return () => clearInterval(timer);
+  }, [passwordCodeExpiresAt]);
+
   const displayName = profile?.name ?? currentUser.name;
   const displayEmail = profile?.email ?? currentUser.email;
   const displayPhone = profile?.phone ?? '';
@@ -79,40 +105,96 @@ export default function ProfileScreen() {
     setName(displayName);
     setPhone(displayPhone);
     setEmail(displayEmail);
+    setProfilePassword('');
+    setProfileError('');
     setEditVisible(true);
   };
 
   const saveProfile = async () => {
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      setProfileError('Vui lòng nhập họ và tên.');
+      return;
+    }
+    if (!profilePassword) {
+      setProfileError('Vui lòng nhập mật khẩu hiện tại để lưu thay đổi.');
+      return;
+    }
+    setProfileError('');
     setSavingProfile(true);
     try {
       await updateProfile({
         name: name.trim(),
         phone: phone.trim(),
         email: email.trim(),
+        password: profilePassword,
       });
       setProfile((prev) =>
         prev ? { ...prev, name: name.trim(), phone: phone.trim(), email: email.trim() } : prev
       );
+      setProfilePassword('');
       setEditVisible(false);
-    } catch {
-      // ToastContext đã hiển thị lỗi
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Không thể cập nhật thông tin cá nhân.';
+      setProfileError(message);
+      if (error instanceof ApiError && error.code === 'PASSWORD_LOCKED') {
+        setEditVisible(false);
+        logout();
+        Alert.alert('Tài khoản tạm khoá', message);
+      }
     } finally {
       setSavingProfile(false);
     }
   };
 
   const openPassword = () => {
-    setCurrentPassword('');
+    setPasswordStep('email');
+    setPasswordEmail('');
+    setVerificationCode('');
     setNewPassword('');
     setConfirmPassword('');
     setPasswordError('');
+    setPasswordCodeSent(false);
+    setPasswordCodeExpiresAt(null);
+    setPasswordCodeSecondsLeft(0);
     setPasswordVisible(true);
   };
 
+  const sendPasswordCode = async () => {
+    const normalizedEmail = passwordEmail.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalizedEmail)) {
+      setPasswordError('Vui lòng nhập địa chỉ email hợp lệ.');
+      return;
+    }
+    const accountEmail = (profile?.email ?? currentUser.email ?? '').trim().toLowerCase();
+    if (normalizedEmail !== accountEmail) {
+      setPasswordError('Không đúng email, vui lòng nhập lại.');
+      return;
+    }
+    setPasswordError('');
+    setSendingPasswordCode(true);
+    try {
+      await requestPasswordChangeCode(normalizedEmail);
+      setPasswordCodeSent(true);
+      setPasswordEmail(normalizedEmail);
+      setPasswordStep('change');
+      const expiresAt = Date.now() + 10 * 60 * 1000;
+      setPasswordCodeExpiresAt(expiresAt);
+      setPasswordCodeSecondsLeft(10 * 60);
+    } catch {
+      // ToastContext hiển thị lỗi gửi mã.
+    } finally {
+      setSendingPasswordCode(false);
+    }
+  };
+
   const savePassword = async () => {
-    if (!currentPassword) {
-      setPasswordError('Vui lòng nhập mật khẩu hiện tại.');
+    if (!/^\d{6}$/.test(verificationCode.trim())) {
+      setPasswordError('Vui lòng nhập mã xác minh gồm 6 chữ số.');
+      return;
+    }
+    if (!passwordCodeSent || passwordCodeSecondsLeft <= 0) {
+      setPasswordError('Mã xác minh đã hết hạn. Hãy gửi mã mới.');
       return;
     }
     if (newPassword.length < 6) {
@@ -126,7 +208,11 @@ export default function ProfileScreen() {
     setPasswordError('');
     setSavingPassword(true);
     try {
-      await changePassword({ currentPassword, newPassword });
+      await changePassword({
+        email: passwordEmail.trim(),
+        newPassword,
+        verificationCode: verificationCode.trim(),
+      });
       setPasswordVisible(false);
     } catch {
       // ToastContext đã hiển thị lỗi
@@ -219,7 +305,7 @@ export default function ProfileScreen() {
             title="Đăng xuất"
             description="Thoát khỏi tài khoản trên thiết bị này"
             danger
-            onPress={logout}
+            onPress={confirmLogout}
           />
         </View>
 
@@ -235,9 +321,14 @@ export default function ProfileScreen() {
       >
         <KeyboardAvoidingView
           style={styles.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <View style={styles.modalCard}>
+          <ScrollView
+            style={styles.modalCard}
+            contentContainerStyle={styles.modalCardContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
             <Text style={styles.modalTitle}>Chỉnh sửa thông tin</Text>
             <Text style={styles.modalDescription}>
               Cập nhật thông tin hiển thị và liên hệ của bạn.
@@ -266,6 +357,24 @@ export default function ProfileScreen() {
                 keyboardType="email-address"
                 autoCapitalize="none"
               />
+              <FormField
+                label="Mật khẩu hiện tại"
+                required
+                isPassword
+                value={profilePassword}
+                onChangeText={(text) => {
+                  setProfilePassword(text);
+                  setProfileError('');
+                }}
+                placeholder="Nhập mật khẩu để xác nhận"
+                hint="Cần nhập đúng mật khẩu hiện tại mới lưu được thay đổi."
+              />
+              {!!profileError && (
+                <View style={styles.profileErrorBox}>
+                  <Ionicons name="alert-circle-outline" size={15} color="#DC2626" />
+                  <Text style={styles.profileErrorText}>{profileError}</Text>
+                </View>
+              )}
             </View>
 
             <View style={styles.modalActions}>
@@ -287,7 +396,7 @@ export default function ProfileScreen() {
                 </Text>
               </TouchableOpacity>
             </View>
-          </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
 
@@ -300,53 +409,105 @@ export default function ProfileScreen() {
       >
         <KeyboardAvoidingView
           style={styles.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <View style={styles.modalCard}>
+          <ScrollView
+            style={styles.modalCard}
+            contentContainerStyle={styles.modalCardContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
             <View style={styles.dialogIcon}>
               <Ionicons name="lock-closed-outline" size={22} color={Colors.primary} />
             </View>
 
             <Text style={[styles.modalTitle, styles.centerText]}>Đổi mật khẩu</Text>
             <Text style={[styles.modalDescription, styles.centerText]}>
-              Mật khẩu mới cần ít nhất 6 ký tự.
+              {passwordStep === 'email'
+                ? 'Nhập email đang lưu trong tài khoản để nhận mã xác minh.'
+                : 'Nhập mã vừa gửi tới email rồi đặt mật khẩu mới.'}
             </Text>
 
-            <View style={styles.modalFields}>
-              <FormField
-                label="Mật khẩu hiện tại"
-                required
-                isPassword
-                value={currentPassword}
-                onChangeText={(text) => {
-                  setCurrentPassword(text);
-                  setPasswordError('');
-                }}
-                placeholder="••••••"
-              />
-              <FormField
-                label="Mật khẩu mới"
-                required
-                isPassword
-                value={newPassword}
-                onChangeText={(text) => {
-                  setNewPassword(text);
-                  setPasswordError('');
-                }}
-                placeholder="Ít nhất 6 ký tự"
-              />
-              <FormField
-                label="Xác nhận mật khẩu mới"
-                required
-                isPassword
-                value={confirmPassword}
-                onChangeText={(text) => {
-                  setConfirmPassword(text);
-                  setPasswordError('');
-                }}
-                placeholder="Nhập lại mật khẩu mới"
-              />
+            <View style={[styles.modalFields, passwordStep === 'change' && styles.modalFieldsCompact]}>
+              {passwordStep === 'email' ? (
+                <FormField
+                  label="Email tài khoản"
+                  required
+                  value={passwordEmail}
+                  onChangeText={(text) => {
+                    setPasswordEmail(text);
+                    setPasswordError('');
+                  }}
+                  placeholder="email@cuahang.vn"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+              ) : (
+                <>
+                  <Text style={styles.verifiedEmail}>Mã được gửi tới {passwordEmail}</Text>
+                  <FormField
+                    label="Mã xác minh email"
+                    required
+                    value={verificationCode}
+                    onChangeText={(text) => {
+                      setVerificationCode(text.replace(/\D/g, '').slice(0, 6));
+                      setPasswordError('');
+                    }}
+                    placeholder="Nhập mã 6 chữ số"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    hint={passwordCodeSecondsLeft > 0
+                      ? `Mã còn hiệu lực ${Math.floor(passwordCodeSecondsLeft / 60)}:${String(passwordCodeSecondsLeft % 60).padStart(2, '0')}.`
+                      : 'Mã đã hết hạn. Hãy gửi mã mới.'}
+                  />
+                  <TouchableOpacity
+                    style={styles.inlineAction}
+                    activeOpacity={0.7}
+                    disabled={sendingPasswordCode}
+                    onPress={() => void sendPasswordCode()}
+                  >
+                    <Text style={styles.inlineActionText}>
+                      {sendingPasswordCode ? 'Đang gửi…' : 'Gửi lại mã'}
+                    </Text>
+                  </TouchableOpacity>
+                  <FormField
+                    label="Mật khẩu mới"
+                    required
+                    isPassword
+                    value={newPassword}
+                    onChangeText={(text) => {
+                      setNewPassword(text);
+                      setPasswordError('');
+                    }}
+                    placeholder="Ít nhất 6 ký tự"
+                  />
+                  <FormField
+                    label="Xác nhận mật khẩu mới"
+                    required
+                    isPassword
+                    value={confirmPassword}
+                    onChangeText={(text) => {
+                      setConfirmPassword(text);
+                      setPasswordError('');
+                    }}
+                    placeholder="Nhập lại mật khẩu mới"
+                  />
+                </>
+              )}
             </View>
+
+            {passwordStep === 'email' && (
+              <TouchableOpacity
+                style={[styles.primaryBtnWide, sendingPasswordCode && styles.btnDisabled]}
+                activeOpacity={0.85}
+                disabled={sendingPasswordCode}
+                onPress={() => void sendPasswordCode()}
+              >
+                <Text style={styles.primaryBtnText}>
+                  {sendingPasswordCode ? 'Đang gửi mã…' : 'Gửi mã xác minh'}
+                </Text>
+              </TouchableOpacity>
+            )}
 
             {!!passwordError && (
               <View style={styles.errorBox}>
@@ -355,24 +516,26 @@ export default function ProfileScreen() {
               </View>
             )}
 
+            {passwordStep === 'change' && (
+              <TouchableOpacity
+                style={[styles.primaryBtnWide, savingPassword && styles.btnDisabled]}
+                activeOpacity={0.85}
+                disabled={savingPassword}
+                onPress={savePassword}
+              >
+                <Text style={styles.primaryBtnText}>
+                  {savingPassword ? 'Đang cập nhật…' : 'Cập nhật mật khẩu'}
+                </Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
-              style={[styles.primaryBtnWide, savingPassword && styles.btnDisabled]}
+              style={styles.dangerBtnWide}
               activeOpacity={0.85}
-              disabled={savingPassword}
-              onPress={savePassword}
-            >
-              <Text style={styles.primaryBtnText}>
-                {savingPassword ? 'Đang cập nhật…' : 'Cập nhật mật khẩu'}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.cancelBtnWide}
-              activeOpacity={0.7}
               onPress={() => setPasswordVisible(false)}
             >
-              <Text style={styles.ghostBtnText}>Hủy</Text>
+              <Text style={styles.dangerBtnText}>Hủy</Text>
             </TouchableOpacity>
-          </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
@@ -603,10 +766,18 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.45)',
     justifyContent: 'center',
     paddingHorizontal: 20,
+    paddingVertical: 16,
   },
   modalCard: {
+    width: '100%',
+    maxHeight: '90%',
+    flexGrow: 0,
+    alignSelf: 'center',
     backgroundColor: Colors.surface,
     borderRadius: 18,
+    overflow: 'hidden',
+  },
+  modalCardContent: {
     padding: 20,
   },
   modalTitle: {
@@ -623,9 +794,27 @@ const styles = StyleSheet.create({
   centerText: {
     textAlign: 'center',
   },
+  verifiedEmail: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 18,
+  },
   modalFields: {
     gap: 14,
     marginTop: 16,
+  },
+  modalFieldsCompact: {
+    gap: 8,
+  },
+  inlineAction: {
+    alignSelf: 'flex-start',
+    marginTop: -7,
+    paddingVertical: 2,
+  },
+  inlineActionText: {
+    color: Colors.primary,
+    fontSize: 12,
+    fontWeight: '600',
   },
   modalActions: {
     flexDirection: 'row',
@@ -675,6 +864,19 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginTop: 6,
   },
+  dangerBtnWide: {
+    height: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: '#DC2626',
+    marginTop: 10,
+  },
+  dangerBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
   btnDisabled: {
     opacity: 0.45,
   },
@@ -704,5 +906,18 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#DC2626',
     lineHeight: 16,
+  },
+  profileErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    marginTop: 2,
+  },
+  profileErrorText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#DC2626',
+    lineHeight: 17,
   },
 });

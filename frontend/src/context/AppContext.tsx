@@ -65,6 +65,7 @@ interface AppContextType {
   logout: () => void;
   updateProfile: (input: UpdateProfileInput) => Promise<void>;
   changePassword: (input: ChangePasswordInput) => Promise<void>;
+  requestPasswordChangeCode: (email: string) => Promise<void>;
 
   /** Đơn hàng đồng bộ giữa Dashboard, Đơn hàng và Hồ sơ nhân viên */
   orders: Order[];
@@ -351,6 +352,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showSuccess(res.message ?? 'Đã đổi mật khẩu đăng nhập');
     } catch (error) {
       showError(error, 'Không thể đổi mật khẩu.');
+      throw error;
+    }
+  };
+
+  const requestPasswordChangeCode = async (email: string) => {
+    try {
+      const res = await authService.requestPasswordChangeCode(email);
+      showSuccess(res.message ?? 'Đã gửi mã xác minh tới email của bạn.');
+    } catch (error) {
+      showError(error, 'Không thể gửi mã xác minh.');
       throw error;
     }
   };
@@ -777,6 +788,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         logout,
         updateProfile,
         changePassword,
+        requestPasswordChangeCode,
         orders,
         cancelOrder,
         transfers,
