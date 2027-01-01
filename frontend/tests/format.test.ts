@@ -18,11 +18,11 @@ import {
 const NOW = new Date(2026, 11, 13, 12, 0, 0).getTime();
 
 beforeEach(() => {
-  jest.spyOn(Date, 'now').mockReturnValue(NOW);
+  jest.useFakeTimers().setSystemTime(NOW);
 });
 
 afterEach(() => {
-  jest.restoreAllMocks();
+  jest.useRealTimers();
 });
 
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
