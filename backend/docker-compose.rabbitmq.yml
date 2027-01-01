@@ -1,6 +1,7 @@
 services:
   rabbitmq:
-    image: rabbitmq:3.13-management-alpine
+    # Dùng bản Debian đầy đủ; image alpine hiện tại bị hỏng entrypoint trên Docker này.
+    image: rabbitmq:3.13-management
     container_name: store-soa-rabbitmq
     ports:
       - "5672:5672"

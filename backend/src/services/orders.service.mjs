@@ -1,6 +1,7 @@
 /** Service đơn hàng: lọc/phân trang, xem chi tiết, huỷ đơn (hoàn tồn). */
 import { withTransaction } from '../db/connection.mjs';
 import { canAccessBranch, effectiveBranchId } from '../middleware/auth.mjs';
+import { notifyBranchMembers } from '../repositories/notifications.repository.mjs';
 import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import { getOrder, listOrders, markOrderCancelled, restockOrder } from '../repositories/orders.repository.mjs';
 
@@ -43,19 +44,31 @@ export const list = async (db, auth, query) => {
   const cashierId = asText(query.cashierId) || null;
 
   let since = null;
+  let until = null;
+  let year = null;
+  if (query.year !== undefined && query.year !== '') {
+    year = Number(query.year);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+      throw badRequest('Năm tra cứu không hợp lệ.', { year: 'Chọn năm từ 2000 đến 2100' });
+    }
+    const start = new Date(year, 0, 1);
+    const end = new Date(year + 1, 0, 1);
+    since = start.toISOString();
+    until = end.toISOString();
+  }
   if (query.period && query.period !== 'ALL') {
     if (!PERIODS.has(query.period)) {
       throw badRequest('Mốc thời gian không hợp lệ.', {
         period: 'Chỉ nhận TODAY | THIS_WEEK | THIS_MONTH | THIS_YEAR',
       });
     }
-    since = periodStart(query.period);
+    if (year === null) since = periodStart(query.period);
   }
 
   const page = Math.max(asInt(query.page, 1), 1);
   const limit = Math.max(asInt(query.limit, 0), 0);
 
-  return { data: await listOrders(db, { branchId, status, cashierId, since, page, limit }) };
+  return { data: await listOrders(db, { branchId, status, cashierId, since, until, page, limit }) };
 };
 
 export const detail = async (db, auth, orderId) => {
@@ -67,8 +80,8 @@ export const detail = async (db, auth, orderId) => {
   return { data: order };
 };
 
-export const cancel = async (db, auth, orderId, body) =>
-  withTransaction(async (tx) => {
+export const cancel = async (db, auth, orderId, body) => {
+  const result = await withTransaction(async (tx) => {
     const order = await getOrder(tx, orderId);
     if (!order) throw notFound('Không tìm thấy đơn hàng.');
     if (!canAccessBranch(auth, order.branchId)) {
@@ -95,3 +108,19 @@ export const cancel = async (db, auth, orderId, body) =>
       message: `Đã huỷ đơn ${order.code}`,
     };
   });
+
+  const order = result.data;
+  notifyBranchMembers(db, [order.branchId], {
+    type: 'ORDER',
+    title: 'Đơn hàng đã bị hủy',
+    message: `Đơn ${order.code} đã bị hủy. Lý do: ${order.cancelReason}`,
+    targetPath: '/(tabs)/orders',
+    entityType: 'ORDER',
+    entityId: order.id,
+    eventKey: 'ORDER_CANCELLED',
+  }).catch((err) => {
+    console.error(`[order] Không thể gửi thông báo hủy đơn (${order.id}): ${err.message}`);
+  });
+
+  return result;
+};
