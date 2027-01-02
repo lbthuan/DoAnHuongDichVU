@@ -15,69 +15,9 @@ import { config } from '../src/config.mjs';
 import { corsHeaders, sendJson, sendSuccess } from '../src/http/respond.mjs';
 import { verifyToken } from '../src/middleware/auth.mjs';
 import { ENDPOINTS } from '../src/routes/index.mjs';
+import { resolveTarget } from './routing.mjs';
 
 const startedAt = Date.now();
-
-/** Đường dẫn app Expo đang dùng (giữ nguyên, không đổi để không phá app). */
-const LEGACY_ROUTES = [
-  { prefix: '/api/auth', service: 'identity' },
-  { prefix: '/api/branches', service: 'identity' },
-  { prefix: '/api/staff', service: 'identity' },
-  { prefix: '/api/notifications', service: 'identity' },
-  { prefix: '/api/inventory', service: 'inventory' },
-  { prefix: '/api/purchase-receipts', service: 'inventory' },
-  { prefix: '/api/purchase-drafts', service: 'inventory' },
-  { prefix: '/api/stock-transfers', service: 'inventory' },
-  { prefix: '/api/products', service: 'catalog' },
-  { prefix: '/api/orders', service: 'order' },
-  { prefix: '/api/dashboard', service: 'report' },
-];
-
-/** Đường dẫn chuẩn SOA /api/v1 đã mở cho luồng Bán hàng POS & Khuyến mãi (Bạn A). */
-const V1_ROUTES = [
-  { prefix: '/api/v1/auth', service: 'identity' },
-  { prefix: '/api/v1/products', service: 'catalog' },
-  { prefix: '/api/v1/categories', service: 'catalog' },
-  { prefix: '/api/v1/inventories', service: 'inventory' },
-  { prefix: '/api/v1/orders', service: 'order' },
-  { prefix: '/api/v1/loyalty', service: 'loyalty' },
-  { prefix: '/api/v1/stores', service: 'identity' },
-  { prefix: '/api/v1/staff', service: 'identity' },
-  { prefix: '/api/v1/users', service: 'identity' },
-  { prefix: '/api/v1/notifications', service: 'identity' },
-  { prefix: '/api/v1/reports', service: 'report' },
-];
-
-/** Đường SOAP hoá đơn điện tử & API đối soát log (Bạn B, 2026-12-18). */
-const SOAP_ROUTES = [
-  { prefix: '/soap/invoice', service: 'integration' },
-  { prefix: '/api/v1/integrations', service: 'integration' },
-];
-
-const matchesPrefix = (pathname, prefix) =>
-  pathname === prefix || pathname.startsWith(`${prefix}/`);
-
-const resolveTarget = (pathname) => {
-  for (const route of LEGACY_ROUTES) {
-    if (matchesPrefix(pathname, route.prefix)) {
-      return { service: route.service, path: pathname };
-    }
-  }
-  for (const route of V1_ROUTES) {
-    if (matchesPrefix(pathname, route.prefix)) {
-      return { service: route.service, path: pathname };
-    }
-  }
-  for (const route of SOAP_ROUTES) {
-    if (matchesPrefix(pathname, route.prefix)) {
-      return { service: route.service, path: pathname };
-    }
-  }
-  if (matchesPrefix(pathname, '/api/v1') || matchesPrefix(pathname, '/soap')) {
-    return { notImplemented: true };
-  }
-  return null;
-};
 
 const serviceHost = (service) =>
   config.serviceHosts?.[service] ??
