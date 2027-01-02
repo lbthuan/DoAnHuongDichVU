@@ -36,6 +36,12 @@ const positivePort = (value, fallback) => {
   return Number.isInteger(parsed) && parsed > 0 && parsed < 65536 ? parsed : fallback;
 };
 
+const nonNegativeInt = (value, fallback) => {
+  if (value === '' || value === undefined || value === null) return fallback;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+};
+
 export const config = {
   env: env('NODE_ENV', 'development'),
   host: env('HOST', '127.0.0.1'),
@@ -94,6 +100,14 @@ export const config = {
   /** Hoá đơn điện tử: hiện chỉ có chế độ giả lập theo mẫu XML của đặc tả. */
   invoiceProvider: env('INVOICE_PROVIDER', 'mock'),
   invoiceMockTaxCode: env('INVOICE_MOCK_TAX_CODE', '0312345678'),
+  /** URL SOAP hoá đơn điện tử (để trống = tự gọi loopback /soap/invoice của Integration Service). */
+  invoiceSoapUrl: env('INVOICE_SOAP_URL', ''),
+  /** Số lần retry tối đa (mặc định 3 → delay 1s, 2s, 4s). */
+  invoiceMaxRetries: nonNegativeInt(env('INVOICE_MAX_RETRIES', ''), 3),
+  /** Độ trễ cơ bản cho Exponential Backoff (ms). */
+  invoiceRetryBaseDelayMs: positiveDays(Number(env('INVOICE_RETRY_BASE_MS', '')), 1000),
+  /** Timeout mỗi lần gọi SOAP (ms). */
+  invoiceSoapTimeoutMs: positivePort(env('INVOICE_SOAP_TIMEOUT_MS', ''), 5000),
   /** Cổng riêng của từng microservice — chỉ bind 127.0.0.1 (nội bộ). */
   servicePorts: {
     identity: positivePort(env('IDENTITY_PORT', ''), 5001),
