@@ -12,7 +12,6 @@
 import crypto from 'node:crypto';
 import { withTransaction } from '../db/connection.mjs';
 import { canAccessBranch, isSystemAdmin } from '../middleware/auth.mjs';
-import { findBranch } from '../repositories/catalog.repository.mjs';
 import { notifyBranchMembers } from '../repositories/notifications.repository.mjs';
 import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
@@ -606,15 +605,47 @@ export const cancelOrderV1 = async (db, req, auth, orderId, idempotencyKey, body
   );
 };
 
+const resolveReceiptStoreInfo = async (storeId, traceId = '') => {
+  const fallback = { name: `Chi nhánh ${storeId}`, address: '' };
+  try {
+    const stores = await callInternalService({
+      service: 'identity',
+      method: 'GET',
+      path: '/internal/stores',
+      caller: 'order-service',
+      traceId,
+    });
+    const list = Array.isArray(stores)
+      ? stores
+      : Array.isArray(stores?.items)
+        ? stores.items
+        : [];
+    const matched = list.find((s) => (s?.storeId ?? s?.id) === storeId);
+    if (!matched) return fallback;
+    return {
+      name: asText(matched.name) || fallback.name,
+      address: asText(matched.address),
+    };
+  } catch (err) {
+    console.warn(
+      `[order] Không lấy được thông tin chi nhánh ${storeId} từ Identity Service: ${err.message}`
+    );
+    return fallback;
+  }
+};
+
 // 6. GET /api/v1/orders/:orderId/receipt
-export const getOrderReceiptV1 = async (db, auth, orderId) => {
+export const getOrderReceiptV1 = async (db, auth, orderId, req = null) => {
   const order = await loadOrderV1(db, orderId);
   if (!order) throw notFound('Không tìm thấy đơn hàng.');
   if (!isSystemAdmin(auth) && !canAccessBranch(auth, order.storeId)) {
     throw forbidden('Bạn không có quyền xuất hóa đơn của chi nhánh khác.');
   }
 
-  const branch = await findBranch(db, order.storeId);
+  const branch = await resolveReceiptStoreInfo(
+    order.storeId,
+    asText(req?.headers?.['x-trace-id'])
+  );
 
   return {
     data: {
@@ -622,8 +653,8 @@ export const getOrderReceiptV1 = async (db, auth, orderId) => {
       brandName: 'STORE CHAIN POS',
       store: {
         storeId: order.storeId,
-        name: branch?.name ?? `Chi nhánh ${order.storeId}`,
-        address: branch?.address ?? '',
+        name: branch.name,
+        address: branch.address,
       },
       orderId: order.orderId,
       code: order.code,
@@ -647,6 +678,289 @@ export const getOrderReceiptV1 = async (db, auth, orderId) => {
       totalAmount: order.totalAmount,
       pointsEarned: order.pointsEarned,
       footerNote: 'Cảm ơn quý khách và hẹn gặp lại!',
+    },
+  };
+};
+
+/* ------------------------------------------------------------------ */
+/*  INTERNAL: GET /internal/orders/summary (Report Service)            */
+/* ------------------------------------------------------------------ */
+
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const pad2 = (n) => String(n).padStart(2, '0');
+
+const vnDateKey = (date) => {
+  const shifted = new Date(date.getTime() + VN_OFFSET_MS);
+  return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`;
+};
+
+const vnMonthKey = (date) => {
+  const shifted = new Date(date.getTime() + VN_OFFSET_MS);
+  return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}`;
+};
+
+const vnMidnight = (year, monthIndex, day) =>
+  new Date(Date.UTC(year, monthIndex, day) - VN_OFFSET_MS);
+
+const parseSummaryBound = (raw, field, { isEndOfDayIfDateOnly = false } = {}) => {
+  const value = asText(raw);
+  if (!value) {
+    throw badRequest(`Thiếu tham số ${field}.`, { [field]: 'Bắt buộc.' });
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split('-').map(Number);
+    const date = vnMidnight(year, month - 1, day);
+    if (vnDateKey(date) !== value) {
+      throw badRequest(`Tham số ${field} không phải ngày hợp lệ.`, {
+        [field]: 'Ngày không tồn tại.',
+      });
+    }
+    return isEndOfDayIfDateOnly ? new Date(date.getTime() + DAY_MS) : date;
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    throw badRequest(`Tham số ${field} không hợp lệ.`, {
+      [field]: 'Phải là YYYY-MM-DD hoặc ISO timestamp.',
+    });
+  }
+  return parsed;
+};
+
+const buildSummaryBuckets = (fromDate, toDate, granularity) => {
+  const buckets = [];
+  if (granularity === 'month') {
+    const start = new Date(fromDate.getTime() + VN_OFFSET_MS);
+    const end = new Date(toDate.getTime() - 1 + VN_OFFSET_MS);
+    let year = start.getUTCFullYear();
+    let month = start.getUTCMonth();
+    const endYear = end.getUTCFullYear();
+    const endMonth = end.getUTCMonth();
+    while (year < endYear || (year === endYear && month <= endMonth)) {
+      buckets.push({ key: `${year}-${pad2(month + 1)}`, label: `${pad2(month + 1)}/${year}` });
+      month += 1;
+      if (month > 11) {
+        month = 0;
+        year += 1;
+      }
+    }
+    return buckets;
+  }
+
+  const startKey = vnDateKey(fromDate);
+  const endKey = vnDateKey(new Date(toDate.getTime() - 1));
+  const [sy, sm, sd] = startKey.split('-').map(Number);
+  const [ey, em, ed] = endKey.split('-').map(Number);
+  let cursor = Date.UTC(sy, sm - 1, sd);
+  const endUtc = Date.UTC(ey, em - 1, ed);
+  while (cursor <= endUtc) {
+    const date = new Date(cursor);
+    const key = `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+    buckets.push({ key, label: `${pad2(date.getUTCDate())}/${pad2(date.getUTCMonth() + 1)}` });
+    cursor += DAY_MS;
+  }
+  return buckets;
+};
+
+/**
+ * Tổng hợp doanh thu, số đơn, chuỗi theo bucket (UTC+7), top sản phẩm và doanh thu theo chi nhánh.
+ */
+export const getOrdersSummaryInternal = async (db, query = {}) => {
+  const fromDate = parseSummaryBound(query.from, 'from', { isEndOfDayIfDateOnly: false });
+  const toDate = parseSummaryBound(query.to, 'to', { isEndOfDayIfDateOnly: true });
+  if (toDate <= fromDate) {
+    throw badRequest('Khoảng thời gian không hợp lệ (to phải lớn hơn from).', {
+      to: 'Phải lớn hơn from.',
+    });
+  }
+
+  const spanMs = toDate.getTime() - fromDate.getTime();
+  const hasPrevFrom = asText(query.previousFrom) !== '';
+  const hasPrevTo = asText(query.previousTo) !== '';
+  let previousFromDate;
+  let previousToDate;
+
+  if (hasPrevFrom || hasPrevTo) {
+    if (!hasPrevFrom || !hasPrevTo) {
+      throw badRequest('Cần truyền đủ cả previousFrom và previousTo.', {
+        previousFrom: 'Thiếu previousFrom hoặc previousTo.',
+      });
+    }
+    previousFromDate = parseSummaryBound(query.previousFrom, 'previousFrom', {
+      isEndOfDayIfDateOnly: false,
+    });
+    previousToDate = parseSummaryBound(query.previousTo, 'previousTo', {
+      isEndOfDayIfDateOnly: true,
+    });
+    if (previousToDate <= previousFromDate) {
+      throw badRequest('Khoảng kỳ trước không hợp lệ (previousTo phải lớn hơn previousFrom).', {
+        previousTo: 'Phải lớn hơn previousFrom.',
+      });
+    }
+  } else {
+    previousFromDate = new Date(fromDate.getTime() - spanMs);
+    previousToDate = fromDate;
+  }
+
+  const rawStore = asText(query.storeId) || asText(query.branchId);
+  const storeId = rawStore && rawStore.toUpperCase() !== 'ALL' ? rawStore : null;
+
+  const rawGranularity = asText(query.granularity).toLowerCase();
+  if (rawGranularity && rawGranularity !== 'day' && rawGranularity !== 'month') {
+    throw badRequest('granularity chỉ nhận day hoặc month.', {
+      granularity: 'Chỉ nhận day | month.',
+    });
+  }
+  const granularity = rawGranularity || (spanMs <= 62 * DAY_MS ? 'day' : 'month');
+
+  const rawLimitText =
+    query.limit !== undefined && query.limit !== null ? asText(String(query.limit)) : '';
+  let limit = 5;
+  if (rawLimitText !== '') {
+    const parsedLimit = Number(rawLimitText);
+    if (!Number.isFinite(parsedLimit) || parsedLimit < 1) {
+      throw badRequest('limit phải là số nguyên dương.', { limit: 'Phải là số nguyên dương.' });
+    }
+    limit = Math.min(Math.floor(parsedLimit), 50);
+  }
+
+  const minDate = new Date(Math.min(fromDate.getTime(), previousFromDate.getTime()));
+  const maxDate = new Date(Math.max(toDate.getTime(), previousToDate.getTime()));
+  const storeFilter = storeId ? ' AND branch_id = ?' : '';
+  const storeParams = storeId ? [storeId] : [];
+
+  const orderRows = await db.all(
+    `SELECT id, branch_id, status, total_amount, created_at
+     FROM orders
+     WHERE created_at >= ? AND created_at < ?${storeFilter}`,
+    minDate,
+    maxDate,
+    ...storeParams
+  );
+
+  const buckets = buildSummaryBuckets(fromDate, toDate, granularity);
+  const totalsByKey = new Map(buckets.map((b) => [b.key, 0]));
+  const byStoreMap = new Map();
+
+  let revenue = 0;
+  let previousRevenue = 0;
+  let orderCount = 0;
+  let previousOrderCount = 0;
+
+  const currentFromMs = fromDate.getTime();
+  const currentToMs = toDate.getTime();
+  const prevFromMs = previousFromDate.getTime();
+  const prevToMs = previousToDate.getTime();
+
+  for (const row of orderRows) {
+    const createdAtDate = new Date(row.created_at);
+    const createdAtMs = createdAtDate.getTime();
+    const status = String(row.status ?? '').toUpperCase();
+    const amount = Number(row.total_amount ?? 0);
+
+    if (createdAtMs >= currentFromMs && createdAtMs < currentToMs) {
+      const rowStoreId = row.branch_id ?? null;
+      if (status === 'COMPLETED') {
+        revenue += amount;
+        const bucketKey =
+          granularity === 'month' ? vnMonthKey(createdAtDate) : vnDateKey(createdAtDate);
+        if (totalsByKey.has(bucketKey)) {
+          totalsByKey.set(bucketKey, totalsByKey.get(bucketKey) + amount);
+        }
+        if (rowStoreId) {
+          const entry = byStoreMap.get(rowStoreId) ?? {
+            storeId: rowStoreId,
+            revenue: 0,
+            orderCount: 0,
+          };
+          entry.revenue += amount;
+          byStoreMap.set(rowStoreId, entry);
+        }
+      }
+      if (status !== 'CANCELLED') {
+        orderCount += 1;
+        if (rowStoreId) {
+          const entry = byStoreMap.get(rowStoreId) ?? {
+            storeId: rowStoreId,
+            revenue: 0,
+            orderCount: 0,
+          };
+          entry.orderCount += 1;
+          byStoreMap.set(rowStoreId, entry);
+        }
+      }
+    }
+
+    if (createdAtMs >= prevFromMs && createdAtMs < prevToMs) {
+      if (status === 'COMPLETED') previousRevenue += amount;
+      if (status !== 'CANCELLED') previousOrderCount += 1;
+    }
+  }
+
+  const itemRows = await db.all(
+    `SELECT oi.sku AS sku, oi.name AS name, oi.quantity AS quantity, oi.total AS total
+     FROM order_items oi
+     JOIN orders o ON o.id = oi.order_id
+     WHERE o.status = N'COMPLETED'
+       AND o.created_at >= ? AND o.created_at < ?${storeId ? ' AND o.branch_id = ?' : ''}`,
+    fromDate,
+    toDate,
+    ...storeParams
+  );
+
+  const groupedProducts = new Map();
+  for (const row of itemRows) {
+    const sku = row.sku ?? null;
+    const name = String(row.name ?? '');
+    const groupKey = sku ?? `name:${name}`;
+    const current = groupedProducts.get(groupKey) ?? {
+      productId: sku,
+      sku,
+      name,
+      soldQuantity: 0,
+      totalRevenue: 0,
+    };
+    current.name = name || current.name;
+    current.soldQuantity += Number(row.quantity ?? 0);
+    current.totalRevenue += Number(row.total ?? 0);
+    groupedProducts.set(groupKey, current);
+  }
+
+  const topProducts = [...groupedProducts.values()]
+    .sort(
+      (a, b) =>
+        b.soldQuantity - a.soldQuantity ||
+        b.totalRevenue - a.totalRevenue ||
+        a.name.localeCompare(b.name)
+    )
+    .slice(0, limit);
+
+  const byStore = [...byStoreMap.values()].sort(
+    (a, b) => b.revenue - a.revenue || String(a.storeId).localeCompare(String(b.storeId))
+  );
+
+  const points = buckets.map((bucket) => ({
+    key: bucket.key,
+    label: bucket.label,
+    revenue: totalsByKey.get(bucket.key) ?? 0,
+  }));
+
+  return {
+    data: {
+      storeId,
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+      previousFrom: previousFromDate.toISOString(),
+      previousTo: previousToDate.toISOString(),
+      granularity,
+      limit,
+      revenue,
+      previousRevenue,
+      orderCount,
+      previousOrderCount,
+      points,
+      topProducts,
+      byStore,
     },
   };
 };

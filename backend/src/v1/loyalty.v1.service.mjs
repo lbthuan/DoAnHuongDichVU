@@ -537,7 +537,7 @@ export const getCustomerPoints = async (db, customerId, query) => {
   };
 };
 
-export const getCustomerVouchers = async (db, customerId, query) => {
+export const getCustomerVouchers = async (db, customerId, query = {}) => {
   const customer = await db.get('SELECT id FROM loyalty_customers WHERE id = ?', customerId);
   if (!customer) throw notFound('Không tìm thấy khách hàng.');
 
@@ -550,22 +550,40 @@ export const getCustomerVouchers = async (db, customerId, query) => {
     new Date()
   );
 
-  const status = asText(query.status).toUpperCase();
+  const page = clampPage(query?.page);
+  const size = clampSize(query?.size, 20);
+  const status = asText(query?.status).toUpperCase();
   const where = ['customer_id = ?'];
   const params = [customerId];
   if (['AVAILABLE', 'USED', 'EXPIRED'].includes(status)) {
     where.push('status = ?');
     params.push(status);
   }
+  const clause = where.join(' AND ');
+
+  const countRow = await db.get(
+    `SELECT COUNT(*) AS total FROM loyalty_vouchers WHERE ${clause}`,
+    ...params
+  );
+  const total = Number(countRow?.total ?? 0);
 
   const rows = await db.all(
     `SELECT * FROM loyalty_vouchers
-     WHERE ${where.join(' AND ')}
-     ORDER BY created_at DESC`,
+     WHERE ${clause}
+     ORDER BY created_at DESC, id DESC
+     OFFSET ${(page - 1) * size} ROWS FETCH NEXT ${size} ROWS ONLY`,
     ...params
   );
 
-  return { data: rows.map(mapVoucher) };
+  return {
+    data: rows.map(mapVoucher),
+    meta: {
+      page,
+      size,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / size)),
+    },
+  };
 };
 
 const calculateDiscount = ({ discountType, discountValue, maxDiscountAmount, subtotal }) => {
