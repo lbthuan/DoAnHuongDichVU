@@ -6,6 +6,7 @@
  * Có thể chạy trực tiếp bằng SSMS / sqlcmd với 2 file .sql tương ứng.
  */
 import fs from 'node:fs';
+import sql from 'mssql';
 import { config } from '../src/config.mjs';
 import { closeDatabase, getPool } from '../src/db/connection.mjs';
 import { ensurePosAndLoyaltySchema } from './pos-loyalty-migration.mjs';
@@ -15,6 +16,64 @@ import { ensureAuditsSchema } from './audits-migration.mjs';
 import { ensureInvoiceLogsSchema } from './invoice-logs-migration.mjs';
 
 const reset = process.argv.includes('--reset');
+const waitReady = process.argv.includes('--wait') || process.env.SQL_WAIT_READY === 'true';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const ensureDatabaseExists = async () => {
+  const maxAttempts = waitReady ? 30 : 1;
+  const masterConfig = {
+    server: config.sql.server,
+    port: config.sql.port,
+    database: 'master',
+    user: config.sql.user || undefined,
+    password: config.sql.password || undefined,
+    options: {
+      useUTC: false,
+      encrypt: config.sql.encrypt,
+      trustServerCertificate: config.sql.trustServerCertificate,
+      enableArithAbort: true,
+    },
+    connectionTimeout: 10_000,
+    requestTimeout: 30_000,
+  };
+
+  let masterPool = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      masterPool = await new sql.ConnectionPool(masterConfig).connect();
+      break;
+    } catch (err) {
+      if (!waitReady) {
+        console.warn(`[db:init] Không thể truy cập master để kiểm tra DB (${err.message}). Thử kết nối thẳng ${config.sql.database}...`);
+        return;
+      }
+      if (attempt === maxAttempts) {
+        throw err;
+      }
+      console.log(`[db:init] Đang chờ SQL Server ${config.sql.server}:${config.sql.port} sẵn sàng (${attempt}/${maxAttempts})...`);
+      await sleep(2000);
+    }
+  }
+
+  try {
+    await masterPool
+      .request()
+      .input('dbName', sql.NVarChar(128), config.sql.database)
+      .query(`
+        IF DB_ID(@dbName) IS NULL
+        BEGIN
+          DECLARE @sql NVARCHAR(MAX) = N'CREATE DATABASE [' + REPLACE(@dbName, N']', N']]') + N']';
+          EXEC(@sql);
+        END;
+      `);
+    console.log(`[db:init] Database "${config.sql.database}" đã sẵn sàng.`);
+  } finally {
+    await masterPool.close().catch(() => {});
+  }
+};
+
+await ensureDatabaseExists();
 const pool = await getPool();
 
 /** Chạy file .sql theo từng batch ngăn bởi GO (giống sqlcmd). */

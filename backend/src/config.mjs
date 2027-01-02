@@ -50,6 +50,7 @@ const nonNegativeInt = (value, fallback) => {
 export const config = {
   env: env('NODE_ENV', 'development'),
   host: env('HOST', '127.0.0.1'),
+  serviceHost: env('SERVICE_HOST', '127.0.0.1'),
   corsOrigin: env('CORS_ORIGIN', ''),
   sql: {
     server: env('SQL_SERVER', '127.0.0.1'),

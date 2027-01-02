@@ -78,12 +78,20 @@ const resolveTarget = (pathname) => {
   return null;
 };
 
-const probe = (port) =>
+const serviceHostOf = (service) => {
+  const raw = process.env[`${service.toUpperCase()}_HOST`];
+  return raw && raw.trim() ? raw.trim() : '127.0.0.1';
+};
+
+const probe = (service, port) =>
   new Promise((resolve) => {
-    const request = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 400 }, (response) => {
-      response.resume();
-      resolve(response.statusCode === 200 ? 'up' : `http-${response.statusCode}`);
-    });
+    const request = http.get(
+      { host: serviceHostOf(service), port, path: '/health', timeout: 1500 },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode === 200 ? 'up' : `http-${response.statusCode}`);
+      }
+    );
     request.on('timeout', () => {
       request.destroy();
       resolve('timeout');
@@ -92,9 +100,10 @@ const probe = (port) =>
   });
 
 const proxy = (req, res, target, search) => {
+  const host = serviceHostOf(target.service);
   const port = config.servicePorts[target.service];
   const headers = { ...req.headers };
-  headers.host = `127.0.0.1:${port}`;
+  headers.host = `${host}:${port}`;
   headers['x-forwarded-by'] = 'api-gateway';
   headers['x-forwarded-for'] = req.headers['x-forwarded-for'] ?? req.socket?.remoteAddress ?? '';
   headers['x-trace-id'] = req.headers['x-trace-id'] ?? `trc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
@@ -124,7 +133,7 @@ const proxy = (req, res, target, search) => {
   }
 
   const upstream = http.request(
-    { host: '127.0.0.1', port, method: req.method, path: `${target.path}${search}`, headers },
+    { host, port, method: req.method, path: `${target.path}${search}`, headers },
     (response) => {
       res.writeHead(response.statusCode ?? 502, response.headers);
       response.pipe(res);
@@ -177,7 +186,7 @@ const handle = async (req, res) => {
   if ((pathname === '/health' || pathname === '/api/health') && method === 'GET') {
     const entries = Object.entries(config.servicePorts);
     const statuses = await Promise.all(
-      entries.map(async ([service, port]) => [service, { port, status: await probe(port) }])
+      entries.map(async ([service, port]) => [service, { port, status: await probe(service, port) }])
     );
     const services = Object.fromEntries(statuses);
     const allUp = statuses.every(([, info]) => info.status === 'up');
@@ -257,7 +266,7 @@ console.log('  Store Manager Backend — API Gateway (SOA)');
 console.log(`  → CSDL: ${config.databaseLabel}`);
 console.log('  → Service nội bộ:');
 for (const [service, port] of Object.entries(config.servicePorts)) {
-  console.log(`     • ${service.padEnd(12)} http://127.0.0.1:${port}`);
+  console.log(`     • ${service.padEnd(12)} http://${serviceHostOf(service)}:${port}`);
 }
 console.log('');
 console.log('  App Expo trỏ vào gateway (.env.local):');

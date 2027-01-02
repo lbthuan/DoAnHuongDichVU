@@ -44,8 +44,9 @@ export const startService = async ({ name, port, registerRoutes, onStart }) => {
     process.exit(1);
   });
 
-  server.listen(port, '127.0.0.1', async () => {
-    console.log(`  [${name}] http://127.0.0.1:${port}  · health: GET /health`);
+  const bindHost = config.serviceHost || '127.0.0.1';
+  server.listen(port, bindHost, async () => {
+    console.log(`  [${name}] http://${bindHost}:${port}  · health: GET /health`);
     if (!onStart) return;
     try {
       stopBackground = await onStart(db);

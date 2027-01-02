@@ -1,0 +1,285 @@
+x-backend-common: &backend-common
+  image: store-soa-backend:local
+  restart: unless-stopped
+  networks:
+    - soa-net
+  environment: &backend-env
+    NODE_ENV: development
+    TZ: Asia/Ho_Chi_Minh
+    HOST: "0.0.0.0"
+    SERVICE_HOST: "0.0.0.0"
+    GATEWAY_PORT: "5000"
+    SQL_SERVER: sqlserver
+    SQL_PORT: "1433"
+    SQL_DATABASE: ${SQL_DATABASE:-StoreApp}
+    SQL_USER: sa
+    SQL_PASSWORD: ${SQL_PASSWORD:-StoreSoa@2026!}
+    SQL_ENCRYPT: "false"
+    SQL_TRUST_CERT: "true"
+    TOKEN_SECRET: ${TOKEN_SECRET:-soa-chain-store-docker-jwt-secret-key-2026-min32chars}
+    INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-soa-internal-dev-key-2026}
+    RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+    REDIS_URL: redis://redis:6379
+    REPORT_CACHE_TTL_MS: ${REPORT_CACHE_TTL_MS:-120000}
+    IDENTITY_HOST: identity-service
+    CATALOG_HOST: catalog-service
+    INVENTORY_HOST: inventory-service
+    ORDER_HOST: order-service
+    LOYALTY_HOST: loyalty-service
+    INTEGRATION_HOST: integration-service
+    REPORT_HOST: report-service
+
+services:
+  # ------------------------------------------------------------------
+  #  Hạ tầng: SQL Server 2022, RabbitMQ, Redis
+  # ------------------------------------------------------------------
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: store-soa-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SQL_PASSWORD:-StoreSoa@2026!}
+      MSSQL_PID: Developer
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "${SQL_HOST_PORT:-1433}:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    networks:
+      - soa-net
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: store-soa-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MGMT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - soa-net
+
+  redis:
+    image: redis:7
+    container_name: store-soa-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - soa-net
+
+  # ------------------------------------------------------------------
+  #  Khởi tạo CSDL StoreApp (chờ SQL Server sẵn sàng, tạo schema + seed + migration)
+  # ------------------------------------------------------------------
+  db-init:
+    <<: *backend-common
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: store-soa-db-init
+    restart: "no"
+    command: ["node", "sqlserver/init.mjs", "--wait"]
+    depends_on:
+      - sqlserver
+
+  # ------------------------------------------------------------------
+  #  7 Microservices nội bộ (:5001–:5007)
+  # ------------------------------------------------------------------
+  identity-service:
+    <<: *backend-common
+    container_name: store-soa-identity
+    command: ["node", "services/identity/server.mjs"]
+    expose:
+      - "5001"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  catalog-service:
+    <<: *backend-common
+    container_name: store-soa-catalog
+    command: ["node", "services/catalog/server.mjs"]
+    expose:
+      - "5002"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  inventory-service:
+    <<: *backend-common
+    container_name: store-soa-inventory
+    command: ["node", "services/inventory/server.mjs"]
+    expose:
+      - "5003"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5003/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  order-service:
+    <<: *backend-common
+    container_name: store-soa-order
+    command: ["node", "services/order/server.mjs"]
+    expose:
+      - "5004"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5004/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  loyalty-service:
+    <<: *backend-common
+    container_name: store-soa-loyalty
+    command: ["node", "services/loyalty/server.mjs"]
+    expose:
+      - "5005"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5005/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  integration-service:
+    <<: *backend-common
+    container_name: store-soa-integration
+    command: ["node", "services/integration/server.mjs"]
+    expose:
+      - "5006"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5006/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  report-service:
+    <<: *backend-common
+    container_name: store-soa-report
+    command: ["node", "services/report/server.mjs"]
+    expose:
+      - "5007"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5007/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ------------------------------------------------------------------
+  #  API Gateway (:5000) — điểm vào duy nhất
+  # ------------------------------------------------------------------
+  api-gateway:
+    <<: *backend-common
+    container_name: store-soa-gateway
+    command: ["node", "gateway/server.mjs"]
+    ports:
+      - "${GATEWAY_PORT:-5000}:5000"
+    depends_on:
+      identity-service:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      loyalty-service:
+        condition: service_healthy
+      integration-service:
+        condition: service_healthy
+      report-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ------------------------------------------------------------------
+  #  Web Application (React + Vite -> Nginx)
+  # ------------------------------------------------------------------
+  web-app:
+    build:
+      context: ./web-app
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:5000}
+    image: store-soa-web:local
+    container_name: store-soa-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-5173}:80"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    networks:
+      - soa-net
+
+networks:
+  soa-net:
+    driver: bridge
+
+volumes:
+  sqlserver_data:
+  rabbitmq_data:
+  redis_data:
+
