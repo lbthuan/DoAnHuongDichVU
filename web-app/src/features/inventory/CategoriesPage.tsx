@@ -71,18 +71,23 @@ export const CategoriesPage: React.FC = () => {
     setNotice(null);
 
     const trimmed = name.trim();
+    const trimmedDesc = description.trim();
     if (!trimmed) {
       setFormError('Tên danh mục không được để trống.');
+      return;
+    }
+    if (trimmedDesc.length > 200) {
+      setFormError('Mô tả danh mục tối đa 200 ký tự.');
       return;
     }
 
     setSaving(true);
     try {
       if (editingId) {
-        await updateCategory(editingId, trimmed, description.trim());
+        await updateCategory(editingId, trimmed, trimmedDesc);
         setNotice('Đã cập nhật danh mục.');
       } else {
-        await createCategory(trimmed, description.trim());
+        await createCategory(trimmed, trimmedDesc);
         setNotice('Đã thêm danh mục mới.');
       }
       resetForm();
@@ -144,7 +149,7 @@ export const CategoriesPage: React.FC = () => {
               id="category-description"
               type="text"
               value={description}
-              maxLength={250}
+              maxLength={200}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="VD: Nước giải khát, trà, cà phê đóng chai..."
               disabled={saving}

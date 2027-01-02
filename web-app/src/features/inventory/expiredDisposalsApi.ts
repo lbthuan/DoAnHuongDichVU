@@ -60,8 +60,11 @@ export const listExpiryLots = async (
   const params = new URLSearchParams({ status });
   if (branchId) params.set('branchId', branchId);
   if (sku) params.set('sku', sku);
-  const res = await requestV1<ExpiryLot[]>(`/api/v1/inventories/expiry-lots?${params}`);
-  return res.data ?? [];
+  const res = await requestV1<ExpiryLot[] | { items?: ExpiryLot[] }>(
+    `/api/v1/inventories/expiry-lots?${params}`
+  );
+  if (Array.isArray(res.data)) return res.data;
+  return Array.isArray(res.data?.items) ? res.data.items : [];
 };
 
 export const listExpiredDisposals = async (
@@ -71,10 +74,11 @@ export const listExpiredDisposals = async (
 ): Promise<ExpiredDisposal[]> => {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (branchId) params.set('branchId', branchId);
-  const res = await requestV1<ExpiredDisposal[]>(
+  const res = await requestV1<ExpiredDisposal[] | { items?: ExpiredDisposal[] }>(
     `/api/v1/inventories/expired-disposals?${params}`
   );
-  return res.data ?? [];
+  if (Array.isArray(res.data)) return res.data;
+  return Array.isArray(res.data?.items) ? res.data.items : [];
 };
 
 export const createExpiredDisposal = async (

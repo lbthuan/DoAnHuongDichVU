@@ -153,12 +153,14 @@ export const ImportsPage: React.FC = () => {
       prev.map((row) => {
         if (row.rowKey !== rowKey) return row;
         const next = { ...row, ...patch };
-        // Tự gợi ý giá nhập từ danh mục sản phẩm khi chọn SKU
-        if (patch.sku && !row.unitCost) {
+        // Tự cập nhật giá nhập gợi ý từ danh mục mỗi khi đổi SKU
+        if (patch.sku !== undefined && patch.sku !== row.sku) {
           const prod = products.find((p) => p.sku === patch.sku);
           if (prod) {
             const suggested = prod.costPrice ?? Math.round(prod.price * 0.65);
-            if (suggested > 0) next.unitCost = String(suggested);
+            next.unitCost = suggested > 0 ? String(suggested) : '';
+          } else {
+            next.unitCost = '';
           }
         }
         return next;

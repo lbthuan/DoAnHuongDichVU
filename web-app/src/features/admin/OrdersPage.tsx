@@ -106,12 +106,10 @@ export const OrdersPage: React.FC = () => {
     listStoreCashiers(targetStore)
       .then((items) => {
         setCashiers(items);
-        if (cashierId && !items.some((c) => c.id === cashierId)) {
-          setCashierId('');
-        }
+        setCashierId((prev) => (prev && !items.some((c) => c.id === prev) ? '' : prev));
       })
       .catch(() => setCashiers([]));
-  }, [isAdmin, storeId, user?.storeId, cashierId]);
+  }, [isAdmin, storeId, user?.storeId]);
 
   const validateDates = useCallback((): string | null => {
     if (fromDate && toDate) {

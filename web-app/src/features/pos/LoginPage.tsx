@@ -5,8 +5,8 @@ import type { UserRole } from './types';
 
 const DEMO_ACCOUNTS = [
   { label: 'Admin (admin@storeops.vn)', email: 'admin@storeops.vn' },
-  { label: 'Admin (thuan@gmail.com)', email: 'thuan@gmail.com' },
   { label: 'Quản lý Q.1 (Minh Anh)', email: 'minhanh@cuahang.vn' },
+  { label: 'Quản lý Q.3 (Gia Hân)', email: 'giahan@cuahang.vn' },
   { label: 'Thu ngân Q.1 (Hoàng Nam)', email: 'hoangnam@cuahang.vn' },
   { label: 'Thu ngân Thủ Đức (Nhật Minh)', email: 'nhatminh@cuahang.vn' },
 ];
