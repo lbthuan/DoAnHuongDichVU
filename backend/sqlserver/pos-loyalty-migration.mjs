@@ -3,34 +3,12 @@
  * Khuyến mãi & Khách hàng thân thiết (/api/v1/loyalty), Idempotency-Key
  * và phiên làm việc Heartbeat (/api/v1/auth/heartbeat).
  *
- * Giữ nguyên 100% bảng và cột cũ để Mobile App (/api/...) hoạt động không đổi.
+ * - `ensureLoyaltyOnlySchema(pool)`: dùng cho Loyalty Service khi tách 6 DB (`StoreLoyaltyDB`).
+ * - `ensurePosAndLoyaltySchema(pool)`: dùng cho chế độ 1 DB cũ (`StoreApp`).
  */
 
-export const ensurePosAndLoyaltySchema = async (pool) => {
-  // 1. Cột mở rộng an toàn trên products & orders (NULL hoặc có DEFAULT)
-  await pool.request().query(`
-    IF COL_LENGTH(N'dbo.products', N'status') IS NULL
-      ALTER TABLE dbo.products ADD status NVARCHAR(20) NOT NULL
-        CONSTRAINT DF_products_status DEFAULT N'ACTIVE';
-
-    IF COL_LENGTH(N'dbo.orders', N'customer_id') IS NULL
-      ALTER TABLE dbo.orders ADD customer_id NVARCHAR(40) NULL;
-    IF COL_LENGTH(N'dbo.orders', N'voucher_code') IS NULL
-      ALTER TABLE dbo.orders ADD voucher_code NVARCHAR(40) NULL;
-    IF COL_LENGTH(N'dbo.orders', N'payment_method') IS NULL
-      ALTER TABLE dbo.orders ADD payment_method NVARCHAR(30) NULL;
-    IF COL_LENGTH(N'dbo.orders', N'subtotal') IS NULL
-      ALTER TABLE dbo.orders ADD subtotal INT NULL;
-    IF COL_LENGTH(N'dbo.orders', N'discount_amount') IS NULL
-      ALTER TABLE dbo.orders ADD discount_amount INT NOT NULL
-        CONSTRAINT DF_orders_discount DEFAULT 0;
-    IF COL_LENGTH(N'dbo.orders', N'points_earned') IS NULL
-      ALTER TABLE dbo.orders ADD points_earned INT NOT NULL
-        CONSTRAINT DF_orders_points DEFAULT 0;
-  `);
-
-  // 2. Bảng dùng chung Idempotency-Key (Đặc tả mục 4)
-  await pool.request().query(`
+const createIdempotencyKeysTable = (pool) =>
+  pool.request().query(`
     IF OBJECT_ID(N'dbo.idempotency_keys', N'U') IS NULL
     BEGIN
       CREATE TABLE dbo.idempotency_keys (
@@ -42,7 +20,7 @@ export const ensurePosAndLoyaltySchema = async (pool) => {
         response_payload NVARCHAR(MAX) NULL,
         status           NVARCHAR(20)  NOT NULL,
         expires_at       DATETIME2(0)  NOT NULL,
-        created_at       DATETIME2(0)  NOT NULL CONSTRAINT DF_idempotency_created DEFAULT SYSDATETIME(),
+        created_at       DATETIME2(0)  NOT NULL CONSTRAINT DF_idempotency_created DEFAULT SYSUTCDATETIME(),
         CONSTRAINT UQ_idempotency_key_service UNIQUE ([key], service_name),
         CONSTRAINT CK_idempotency_status CHECK (status IN (N'PROCESSING', N'SUCCESS', N'FAILED'))
       );
@@ -50,26 +28,7 @@ export const ensurePosAndLoyaltySchema = async (pool) => {
     END;
   `);
 
-  // 3. Bảng phiên làm việc cho Heartbeat 5 phút trên Web POS (FR-ID-09)
-  await pool.request().query(`
-    IF OBJECT_ID(N'dbo.user_sessions', N'U') IS NULL
-    BEGIN
-      CREATE TABLE dbo.user_sessions (
-        id              NVARCHAR(40) NOT NULL CONSTRAINT PK_user_sessions PRIMARY KEY,
-        user_id         NVARCHAR(20) NOT NULL,
-        store_id        NVARCHAR(20) NULL,
-        role            NVARCHAR(20) NOT NULL,
-        client_platform NVARCHAR(20) NOT NULL CONSTRAINT DF_sessions_platform DEFAULT N'web',
-        login_at        DATETIME2(0) NOT NULL CONSTRAINT DF_sessions_login DEFAULT SYSDATETIME(),
-        last_active_at  DATETIME2(0) NOT NULL CONSTRAINT DF_sessions_active DEFAULT SYSDATETIME(),
-        logout_at       DATETIME2(0) NULL
-      );
-      CREATE INDEX idx_user_sessions_user ON dbo.user_sessions(user_id, logout_at, last_active_at DESC);
-      CREATE INDEX idx_user_sessions_store ON dbo.user_sessions(store_id, logout_at, last_active_at DESC);
-    END;
-  `);
-
-  // 4. Các bảng của Loyalty Service (không tạo FK xuyên service theo NFR-06)
+const createLoyaltyTablesAndSeed = async (pool) => {
   await pool.request().query(`
     IF OBJECT_ID(N'dbo.loyalty_config', N'U') IS NULL
     BEGIN
@@ -79,7 +38,7 @@ export const ensurePosAndLoyaltySchema = async (pool) => {
         silver_threshold   INT          NOT NULL CONSTRAINT DF_loyalty_silver DEFAULT 100,
         gold_threshold     INT          NOT NULL CONSTRAINT DF_loyalty_gold DEFAULT 500,
         platinum_threshold INT          NOT NULL CONSTRAINT DF_loyalty_platinum DEFAULT 1500,
-        updated_at         DATETIME2(0) NOT NULL CONSTRAINT DF_loyalty_cfg_updated DEFAULT SYSDATETIME(),
+        updated_at         DATETIME2(0) NOT NULL CONSTRAINT DF_loyalty_cfg_updated DEFAULT SYSUTCDATETIME(),
         CONSTRAINT CK_loyalty_ppa CHECK (points_per_amount > 0)
       );
     END;
@@ -95,8 +54,8 @@ export const ensurePosAndLoyaltySchema = async (pool) => {
         current_points  INT           NOT NULL CONSTRAINT DF_loyalty_cur_pts DEFAULT 0,
         lifetime_points INT           NOT NULL CONSTRAINT DF_loyalty_life_pts DEFAULT 0,
         tier            NVARCHAR(20)  NOT NULL CONSTRAINT DF_loyalty_tier DEFAULT N'MEMBER',
-        created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_cus_created DEFAULT SYSDATETIME(),
-        updated_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_cus_updated DEFAULT SYSDATETIME(),
+        created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_cus_created DEFAULT SYSUTCDATETIME(),
+        updated_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_cus_updated DEFAULT SYSUTCDATETIME(),
         CONSTRAINT CK_loyalty_cur_pts CHECK (current_points >= 0),
         CONSTRAINT CK_loyalty_life_pts CHECK (lifetime_points >= 0)
       );
@@ -119,8 +78,8 @@ export const ensurePosAndLoyaltySchema = async (pool) => {
         start_date          DATETIME2(0)  NOT NULL,
         end_date            DATETIME2(0)  NOT NULL,
         status              NVARCHAR(20)  NOT NULL CONSTRAINT DF_promo_status DEFAULT N'ACTIVE',
-        created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_promo_created DEFAULT SYSDATETIME(),
-        updated_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_promo_updated DEFAULT SYSDATETIME(),
+        created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_promo_created DEFAULT SYSUTCDATETIME(),
+        updated_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_promo_updated DEFAULT SYSUTCDATETIME(),
         CONSTRAINT CK_promo_type CHECK (discount_type IN (N'FIXED', N'PERCENT')),
         CONSTRAINT CK_promo_value CHECK (discount_value > 0),
         CONSTRAINT CK_promo_status CHECK (status IN (N'ACTIVE', N'INACTIVE'))
@@ -143,7 +102,7 @@ export const ensurePosAndLoyaltySchema = async (pool) => {
         used_order_id       NVARCHAR(40)  NULL,
         used_at             DATETIME2(0)  NULL,
         expires_at          DATETIME2(0)  NOT NULL,
-        created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_voucher_created DEFAULT SYSDATETIME(),
+        created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_voucher_created DEFAULT SYSUTCDATETIME(),
         CONSTRAINT CK_voucher_type CHECK (discount_type IN (N'FIXED', N'PERCENT')),
         CONSTRAINT CK_voucher_status CHECK (status IN (N'AVAILABLE', N'USED', N'EXPIRED'))
       );
@@ -161,7 +120,7 @@ export const ensurePosAndLoyaltySchema = async (pool) => {
         points        INT           NOT NULL,
         balance_after INT           NOT NULL,
         description   NVARCHAR(300) NULL,
-        created_at    DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_tx_created DEFAULT SYSDATETIME(),
+        created_at    DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_tx_created DEFAULT SYSUTCDATETIME(),
         CONSTRAINT CK_loyalty_tx_type CHECK (type IN (N'EARN', N'REDEEM', N'ADJUST'))
       );
       CREATE INDEX idx_loyalty_tx_customer ON dbo.loyalty_point_transactions(customer_id, created_at DESC);
@@ -171,7 +130,6 @@ export const ensurePosAndLoyaltySchema = async (pool) => {
     END;
   `);
 
-  // 5. Dữ liệu cấu hình và dữ liệu mẫu Loyalty (chỉ nạp khi bảng trống)
   await pool.request().query(`
     IF NOT EXISTS (SELECT 1 FROM dbo.loyalty_config WHERE id = N'default')
     BEGIN
@@ -194,9 +152,9 @@ export const ensurePosAndLoyaltySchema = async (pool) => {
       INSERT INTO dbo.loyalty_promotions
         (id, code, name, description, discount_type, discount_value, max_discount_amount, min_order_amount, points_cost, usage_limit, used_count, start_date, end_date, status)
       VALUES
-        (N'PRM-001', N'GIAM10K', N'Giảm 10.000đ đơn từ 50.000đ', N'Áp dụng mọi chi nhánh cho đơn từ 50.000đ', N'FIXED', 10000, NULL, 50000, 50, 500, 0, DATEADD(DAY, -30, SYSDATETIME()), DATEADD(DAY, 180, SYSDATETIME()), N'ACTIVE'),
-        (N'PRM-002', N'GIAM20K', N'Giảm 20.000đ đơn từ 100.000đ', N'Khuyến mãi hóa đơn từ 100.000đ hoặc đổi 100 điểm', N'FIXED', 20000, NULL, 100000, 100, 500, 0, DATEADD(DAY, -30, SYSDATETIME()), DATEADD(DAY, 180, SYSDATETIME()), N'ACTIVE'),
-        (N'PRM-003', N'SALE10',  N'Giảm 10% tối đa 30.000đ', N'Giảm 10% cho đơn từ 60.000đ, tối đa 30.000đ', N'PERCENT', 10, 30000, 60000, 80, 300, 0, DATEADD(DAY, -30, SYSDATETIME()), DATEADD(DAY, 180, SYSDATETIME()), N'ACTIVE');
+        (N'PRM-001', N'GIAM10K', N'Giảm 10.000đ đơn từ 50.000đ', N'Áp dụng mọi chi nhánh cho đơn từ 50.000đ', N'FIXED', 10000, NULL, 50000, 50, 500, 0, DATEADD(DAY, -30, SYSUTCDATETIME()), DATEADD(DAY, 180, SYSUTCDATETIME()), N'ACTIVE'),
+        (N'PRM-002', N'GIAM20K', N'Giảm 20.000đ đơn từ 100.000đ', N'Khuyến mãi hóa đơn từ 100.000đ hoặc đổi 100 điểm', N'FIXED', 20000, NULL, 100000, 100, 500, 0, DATEADD(DAY, -30, SYSUTCDATETIME()), DATEADD(DAY, 180, SYSUTCDATETIME()), N'ACTIVE'),
+        (N'PRM-003', N'SALE10',  N'Giảm 10% tối đa 30.000đ', N'Giảm 10% cho đơn từ 60.000đ, tối đa 30.000đ', N'PERCENT', 10, 30000, 60000, 80, 300, 0, DATEADD(DAY, -30, SYSUTCDATETIME()), DATEADD(DAY, 180, SYSUTCDATETIME()), N'ACTIVE');
     END;
 
     IF NOT EXISTS (SELECT 1 FROM dbo.loyalty_vouchers)
@@ -204,9 +162,65 @@ export const ensurePosAndLoyaltySchema = async (pool) => {
       INSERT INTO dbo.loyalty_vouchers
         (id, code, customer_id, promotion_id, title, discount_type, discount_value, max_discount_amount, min_order_amount, status, expires_at)
       VALUES
-        (N'VCH-001', N'VCH-THUHA-10K', N'CUS-001', N'PRM-001', N'Voucher khách Vàng 10.000đ', N'FIXED', 10000, NULL, 30000, N'AVAILABLE', DATEADD(DAY, 60, SYSDATETIME())),
-        (N'VCH-002', N'VCH-BAO-20K',   N'CUS-558', N'PRM-002', N'Voucher khách Bạch Kim 20.000đ', N'FIXED', 20000, NULL, 50000, N'AVAILABLE', DATEADD(DAY, 90, SYSDATETIME())),
-        (N'VCH-003', N'VCH-LINH-10P',  N'CUS-002', N'PRM-003', N'Voucher giảm 10% (tối đa 30k)', N'PERCENT', 10, 30000, 50000, N'AVAILABLE', DATEADD(DAY, 45, SYSDATETIME()));
+        (N'VCH-001', N'VCH-THUHA-10K', N'CUS-001', N'PRM-001', N'Voucher khách Vàng 10.000đ', N'FIXED', 10000, NULL, 30000, N'AVAILABLE', DATEADD(DAY, 60, SYSUTCDATETIME())),
+        (N'VCH-002', N'VCH-BAO-20K',   N'CUS-558', N'PRM-002', N'Voucher khách Bạch Kim 20.000đ', N'FIXED', 20000, NULL, 50000, N'AVAILABLE', DATEADD(DAY, 90, SYSUTCDATETIME())),
+        (N'VCH-003', N'VCH-LINH-10P',  N'CUS-002', N'PRM-003', N'Voucher giảm 10% (tối đa 30k)', N'PERCENT', 10, 30000, 50000, N'AVAILABLE', DATEADD(DAY, 45, SYSUTCDATETIME()));
     END;
   `);
+};
+
+/** Chỉ khởi tạo schema & dữ liệu của Loyalty Service (`StoreLoyaltyDB`). */
+export const ensureLoyaltyOnlySchema = async (pool) => {
+  await createIdempotencyKeysTable(pool);
+  await createLoyaltyTablesAndSeed(pool);
+};
+
+/** Migration đầy đủ cho chế độ 1 DB cũ (`StoreApp`). */
+export const ensurePosAndLoyaltySchema = async (pool) => {
+  await pool.request().query(`
+    IF OBJECT_ID(N'dbo.products', N'U') IS NOT NULL
+       AND COL_LENGTH(N'dbo.products', N'status') IS NULL
+      ALTER TABLE dbo.products ADD status NVARCHAR(20) NOT NULL
+        CONSTRAINT DF_products_status DEFAULT N'ACTIVE';
+
+    IF OBJECT_ID(N'dbo.orders', N'U') IS NOT NULL
+    BEGIN
+      IF COL_LENGTH(N'dbo.orders', N'customer_id') IS NULL
+        ALTER TABLE dbo.orders ADD customer_id NVARCHAR(40) NULL;
+      IF COL_LENGTH(N'dbo.orders', N'voucher_code') IS NULL
+        ALTER TABLE dbo.orders ADD voucher_code NVARCHAR(40) NULL;
+      IF COL_LENGTH(N'dbo.orders', N'payment_method') IS NULL
+        ALTER TABLE dbo.orders ADD payment_method NVARCHAR(30) NULL;
+      IF COL_LENGTH(N'dbo.orders', N'subtotal') IS NULL
+        ALTER TABLE dbo.orders ADD subtotal INT NULL;
+      IF COL_LENGTH(N'dbo.orders', N'discount_amount') IS NULL
+        ALTER TABLE dbo.orders ADD discount_amount INT NOT NULL
+          CONSTRAINT DF_orders_discount DEFAULT 0;
+      IF COL_LENGTH(N'dbo.orders', N'points_earned') IS NULL
+        ALTER TABLE dbo.orders ADD points_earned INT NOT NULL
+          CONSTRAINT DF_orders_points DEFAULT 0;
+    END;
+  `);
+
+  await createIdempotencyKeysTable(pool);
+
+  await pool.request().query(`
+    IF OBJECT_ID(N'dbo.user_sessions', N'U') IS NULL
+    BEGIN
+      CREATE TABLE dbo.user_sessions (
+        id              NVARCHAR(40) NOT NULL CONSTRAINT PK_user_sessions PRIMARY KEY,
+        user_id         NVARCHAR(20) NOT NULL,
+        store_id        NVARCHAR(20) NULL,
+        role            NVARCHAR(20) NOT NULL,
+        client_platform NVARCHAR(20) NOT NULL CONSTRAINT DF_sessions_platform DEFAULT N'web',
+        login_at        DATETIME2(0) NOT NULL CONSTRAINT DF_sessions_login DEFAULT SYSUTCDATETIME(),
+        last_active_at  DATETIME2(0) NOT NULL CONSTRAINT DF_sessions_active DEFAULT SYSUTCDATETIME(),
+        logout_at       DATETIME2(0) NULL
+      );
+      CREATE INDEX idx_user_sessions_user ON dbo.user_sessions(user_id, logout_at, last_active_at DESC);
+      CREATE INDEX idx_user_sessions_store ON dbo.user_sessions(store_id, logout_at, last_active_at DESC);
+    END;
+  `);
+
+  await createLoyaltyTablesAndSeed(pool);
 };

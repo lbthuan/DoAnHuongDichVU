@@ -15,7 +15,7 @@ export const ensureAuditsSchema = async (pool) => {
         note              NVARCHAR(500)  NULL,
         created_by_user_id NVARCHAR(20)  NULL,
         created_by_name   NVARCHAR(100)  NOT NULL,
-        created_at        DATETIME2(0)   NOT NULL CONSTRAINT DF_stock_audits_created DEFAULT SYSDATETIME(),
+        created_at        DATETIME2(0)   NOT NULL CONSTRAINT DF_stock_audits_created DEFAULT SYSUTCDATETIME(),
         closed_by_name    NVARCHAR(100)  NULL,
         closed_at         DATETIME2(0)   NULL,
         CONSTRAINT FK_stock_audits_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),

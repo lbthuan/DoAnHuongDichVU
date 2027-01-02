@@ -32,6 +32,11 @@ import {
 import { newId } from '../utils/ids.mjs';
 import { notifyBranchMembers } from '../repositories/notifications.repository.mjs';
 import { addInventoryLot, transferInventoryLots } from '../repositories/expiredDisposals.repository.mjs';
+import {
+  fetchInternalProductsMap,
+  findProductInMap,
+  isSeparatedSoaDb,
+} from '../v1/crossServiceLookup.mjs';
 
 const asText = (value) => (typeof value === 'string' ? value.trim() : '');
 const asInt = (value) => {
@@ -600,13 +605,19 @@ export const createImportV1 = async (db, auth, body = {}, options = {}) => {
     throw badRequest('Phiếu nhập phải có ít nhất một mặt hàng.', { items: 'Không được rỗng' });
   }
 
+  const productsMap = isSeparatedSoaDb(db, 'StoreCatalogDB')
+    ? await fetchInternalProductsMap()
+    : null;
+
   const items = [];
   for (const [index, raw] of rawItems.entries()) {
     const sku = asText(raw?.productId || raw?.sku || raw?.itemId);
     if (!sku) {
       throw badRequest('Thiếu mã sản phẩm.', { [`items.${index}.productId`]: 'Bắt buộc' });
     }
-    let row = await db.get('SELECT sku, name, unit FROM products WHERE LOWER(sku) = LOWER(?)', sku);
+    let row = productsMap
+      ? findProductInMap(productsMap, sku)
+      : await db.get('SELECT sku, name, unit FROM products WHERE LOWER(sku) = LOWER(?)', sku);
     if (!row) {
       // Try by inventory id in store
       const inv = await findInventoryById(db, toBranchId, sku);

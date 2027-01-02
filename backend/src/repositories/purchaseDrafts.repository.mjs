@@ -42,7 +42,7 @@ export const saveDraft = async (db, draft) => {
   const payload = JSON.stringify(draft.payload ?? {});
   const updated = await db.run(
     `UPDATE dbo.purchase_drafts
-     SET code = ?, branch_id = ?, payload = ?, updated_at = SYSDATETIME()
+     SET code = ?, branch_id = ?, payload = ?, updated_at = SYSUTCDATETIME()
      WHERE id = ? AND created_by_user_id = ?`,
     draft.code,
     draft.branchId,
@@ -55,7 +55,7 @@ export const saveDraft = async (db, draft) => {
     await db.run(
       `INSERT INTO dbo.purchase_drafts
          (id, code, branch_id, created_by_user_id, created_by_name, payload, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, SYSDATETIME())`,
+       VALUES (?, ?, ?, ?, ?, ?, SYSUTCDATETIME())`,
       draft.id,
       draft.code,
       draft.branchId,

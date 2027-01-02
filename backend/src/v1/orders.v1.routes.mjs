@@ -73,4 +73,26 @@ export const registerOrderV1Routes = (router) => {
     ({ db, query }) => ordersV1Service.getOrdersSummaryInternal(db, query),
     { internal: true }
   );
+
+  router.get(
+    '/internal/orders/store-usage',
+    async ({ db, query }) => {
+      const storeId = typeof query.storeId === 'string' ? query.storeId.trim() : '';
+      if (!storeId) return { data: { count: 0 } };
+      const row = await db.get('SELECT COUNT(*) AS total FROM orders WHERE branch_id = ?', storeId);
+      return { data: { count: Number(row?.total ?? 0) } };
+    },
+    { internal: true }
+  );
+
+  router.get(
+    '/internal/orders/product-usage',
+    async ({ db, query }) => {
+      const sku = typeof query.sku === 'string' ? query.sku.trim() : '';
+      if (!sku) return { data: { count: 0 } };
+      const row = await db.get('SELECT COUNT(*) AS total FROM order_items WHERE sku = ?', sku);
+      return { data: { count: Number(row?.total ?? 0) } };
+    },
+    { internal: true }
+  );
 };

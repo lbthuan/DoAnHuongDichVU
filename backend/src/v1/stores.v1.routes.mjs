@@ -12,6 +12,7 @@ import { readJsonBody } from '../http/respond.mjs';
 import { canAccessBranch, isSystemAdmin } from '../middleware/auth.mjs';
 import { badRequest, conflict, forbidden, hasFields, notFound } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
+import { callInternalService } from './httpClient.mjs';
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
 const asBool = (v) => v === true || v === 1 || v === 'true' || v === '1';
@@ -92,6 +93,24 @@ const assertNameUnique = async (db, name, exceptId = null) => {
 };
 
 export const countStoreRelatedData = async (db, id) => {
+  if (db?.databaseName === 'StoreIdentityDB') {
+    const localQueries = [
+      'SELECT COUNT(*) AS total FROM staff WHERE branch_id = ?',
+      'SELECT COUNT(*) AS total FROM staff_branch_assignments WHERE branch_id = ?',
+      'SELECT COUNT(*) AS total FROM accounts WHERE branch_id = ?',
+    ];
+    let total = 0;
+    for (const sql of localQueries) {
+      const row = await db.get(sql, id);
+      total += Number(row?.total ?? 0);
+    }
+    const qs = `?storeId=${encodeURIComponent(id)}`;
+    const [invUsage, ordUsage] = await Promise.all([
+      callInternalService({ service: 'inventory', method: 'GET', path: `/internal/inventories/store-usage${qs}`, caller: 'identity-service' }),
+      callInternalService({ service: 'order', method: 'GET', path: `/internal/orders/store-usage${qs}`, caller: 'identity-service' }),
+    ]);
+    return total + Number(invUsage?.count ?? 0) + Number(ordUsage?.count ?? 0);
+  }
   let total = 0;
   for (const [, sql] of STORE_RELATED_QUERIES) {
     const params = sql.includes('to_branch_id') ? [id, id] : [id];
@@ -228,13 +247,20 @@ export const deleteStore = async (db, auth, id) => {
   return { data: { id: current.id, deleted: true } };
 };
 
-/** GET /internal/stores — trả danh sách chi nhánh cơ bản cho Report Service. */
+/** GET /internal/stores — trả danh sách chi nhánh cơ bản cho Report / Order / Inventory Service. */
 export const listInternalStores = async (db) => {
-  const rows = await db.all('SELECT id, name, is_main_branch FROM branches ORDER BY is_main_branch DESC, name');
+  const rows = await db.all(
+    'SELECT id, name, address, phone, lat, lng, is_main_branch FROM branches ORDER BY is_main_branch DESC, name'
+  );
   return {
     data: rows.map((row) => ({
       storeId: row.id,
+      id: row.id,
       name: row.name,
+      address: row.address ?? '',
+      phone: row.phone ?? null,
+      lat: row.lat ?? null,
+      lng: row.lng ?? null,
       isMainBranch: !!row.is_main_branch,
     })),
   };

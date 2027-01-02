@@ -11,5 +11,6 @@ import { startService } from '../../src/runtime.mjs';
 await startService({
   name: 'report',
   port: config.servicePorts.report,
+  requiresDb: false,
   registerRoutes: (router) => registerServiceRoutes(router, 'report'),
 });

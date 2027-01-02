@@ -25,9 +25,13 @@ await startService({
         console.error('[inventory] Không quét được hàng sắp hết hạn:', error.message);
       }
     };
-    void run();
+    const initialTimer = setTimeout(() => void run(), 3000);
+    initialTimer.unref();
     const timer = setInterval(() => void run(), 24 * 60 * 60 * 1000);
     timer.unref();
-    return () => clearInterval(timer);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(timer);
+    };
   },
 });

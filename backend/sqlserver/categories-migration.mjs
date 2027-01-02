@@ -14,8 +14,8 @@ export const ensureCategoriesSchema = async (pool) => {
         id          NVARCHAR(20) NOT NULL CONSTRAINT PK_categories PRIMARY KEY,
         name        NVARCHAR(50) NOT NULL,
         description NVARCHAR(200) NULL,
-        created_at  DATETIME2(0) NOT NULL CONSTRAINT DF_categories_created DEFAULT SYSDATETIME(),
-        updated_at  DATETIME2(0) NOT NULL CONSTRAINT DF_categories_updated DEFAULT SYSDATETIME()
+        created_at  DATETIME2(0) NOT NULL CONSTRAINT DF_categories_created DEFAULT SYSUTCDATETIME(),
+        updated_at  DATETIME2(0) NOT NULL CONSTRAINT DF_categories_updated DEFAULT SYSUTCDATETIME()
       );
     END;
 

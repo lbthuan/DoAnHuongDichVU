@@ -29,7 +29,7 @@ const ensureDatabaseExists = async () => {
     user: config.sql.user || undefined,
     password: config.sql.password || undefined,
     options: {
-      useUTC: false,
+      useUTC: true,
       encrypt: config.sql.encrypt,
       trustServerCertificate: config.sql.trustServerCertificate,
       enableArithAbort: true,
@@ -250,7 +250,7 @@ const ensureNotificationsTable = async () => {
         idempotency_key NVARCHAR(100) NULL,
         is_read BIT NOT NULL CONSTRAINT DF_notifications_is_read DEFAULT 0,
         read_at DATETIME2(0) NULL,
-        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_notifications_created DEFAULT SYSDATETIME(),
+        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_notifications_created DEFAULT SYSUTCDATETIME(),
         CONSTRAINT FK_notifications_recipient FOREIGN KEY (recipient_user_id)
           REFERENCES dbo.accounts(user_id) ON DELETE CASCADE,
         CONSTRAINT CK_notifications_read CHECK (
@@ -293,7 +293,7 @@ const ensurePurchaseDraftsTable = async () => {
         created_by_user_id NVARCHAR(20) NOT NULL,
         created_by_name   NVARCHAR(100) NOT NULL,
         payload           NVARCHAR(MAX) NOT NULL,
-        updated_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSDATETIME(),
+        updated_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSUTCDATETIME(),
         CONSTRAINT FK_purchase_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
         CONSTRAINT FK_purchase_drafts_owner FOREIGN KEY (created_by_user_id)
           REFERENCES dbo.accounts(user_id) ON DELETE CASCADE
@@ -319,7 +319,7 @@ const ensureExpiryDisposalTables = async () => {
         received_quantity INT NOT NULL,
         remaining_quantity INT NOT NULL,
         expiry_date DATE NULL,
-        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_lots_created DEFAULT SYSDATETIME(),
+        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_lots_created DEFAULT SYSUTCDATETIME(),
         CONSTRAINT FK_inventory_lots_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
         CONSTRAINT FK_inventory_lots_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
         CONSTRAINT FK_inventory_lots_receipt FOREIGN KEY (source_transfer_id) REFERENCES dbo.stock_transfers(id),
@@ -346,7 +346,7 @@ const ensureExpiryDisposalTables = async () => {
         note NVARCHAR(500) NULL,
         created_by_user_id NVARCHAR(20) NOT NULL,
         created_by_name NVARCHAR(100) NOT NULL,
-        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposals_created DEFAULT SYSDATETIME(),
+        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposals_created DEFAULT SYSUTCDATETIME(),
         CONSTRAINT FK_expired_disposals_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
         CONSTRAINT FK_expired_disposals_lot FOREIGN KEY (lot_id) REFERENCES dbo.inventory_lots(id),
         CONSTRAINT FK_expired_disposals_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
@@ -374,7 +374,7 @@ const ensureExpiryDisposalTables = async () => {
         file_name NVARCHAR(200) NOT NULL,
         mime_type NVARCHAR(50) NOT NULL,
         data_base64 NVARCHAR(MAX) NOT NULL,
-        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_evidence_created DEFAULT SYSDATETIME(),
+        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_evidence_created DEFAULT SYSUTCDATETIME(),
         CONSTRAINT FK_expired_disposal_evidence_disposal FOREIGN KEY (disposal_id)
           REFERENCES dbo.expired_disposals(id) ON DELETE CASCADE
       );
@@ -390,7 +390,7 @@ const ensureExpiryDisposalTables = async () => {
         sku NVARCHAR(20) NOT NULL,
         created_by_user_id NVARCHAR(20) NOT NULL,
         payload NVARCHAR(MAX) NOT NULL,
-        updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_drafts_updated DEFAULT SYSDATETIME(),
+        updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_drafts_updated DEFAULT SYSUTCDATETIME(),
         CONSTRAINT FK_expired_disposal_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
         CONSTRAINT FK_expired_disposal_drafts_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
         CONSTRAINT FK_expired_disposal_drafts_account FOREIGN KEY (created_by_user_id)
@@ -429,7 +429,7 @@ const ensureManagerPricingIsAdminGranted = async () => {
       WHERE member.role = N'Quản lý' AND permission_row.permission = N'pricing';
 
       INSERT INTO dbo.app_migrations (id, applied_at)
-      VALUES (N'20261202_manager_pricing_admin_only', SYSDATETIME());
+      VALUES (N'20261202_manager_pricing_admin_only', SYSUTCDATETIME());
     END;
   `);
 };
@@ -472,7 +472,7 @@ const ensureStaffOperationalPermissions = async () => {
       );
 
       INSERT INTO dbo.app_migrations (id, applied_at)
-      VALUES (N'20261203_staff_operational_permissions', SYSDATETIME());
+      VALUES (N'20261203_staff_operational_permissions', SYSUTCDATETIME());
     END;
   `);
 };
@@ -523,7 +523,7 @@ const ensureThreeStaffRolesAndScopedPricing = async () => {
       );
 
       INSERT INTO dbo.app_migrations (id, applied_at)
-      VALUES (N'20261203_three_staff_roles_scoped_pricing', SYSDATETIME());
+      VALUES (N'20261203_three_staff_roles_scoped_pricing', SYSUTCDATETIME());
     END;
   `);
 };

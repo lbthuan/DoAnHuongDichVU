@@ -13,6 +13,7 @@ import {
 } from '../repositories/catalog.repository.mjs';
 import { AppError, badRequest, conflict, forbidden, hasFields, notFound } from '../utils/errors.mjs';
 import { getProductImage, setPrice } from '../services/inventory.service.mjs';
+import { callInternalService } from './httpClient.mjs';
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
 const clampPage = (v) => {
@@ -357,6 +358,14 @@ export const PRODUCT_RELATED_QUERIES = [
 
 /** Đếm dữ liệu đang tham chiếu tới sản phẩm (tồn kho, đơn, phiếu kho...). */
 export const countProductRelatedData = async (db, sku) => {
+  if (db?.databaseName === 'StoreCatalogDB') {
+    const qs = `?sku=${encodeURIComponent(sku)}`;
+    const [invUsage, ordUsage] = await Promise.all([
+      callInternalService({ service: 'inventory', method: 'GET', path: `/internal/inventories/product-usage${qs}`, caller: 'catalog-service' }),
+      callInternalService({ service: 'order', method: 'GET', path: `/internal/orders/product-usage${qs}`, caller: 'catalog-service' }),
+    ]);
+    return Number(invUsage?.count ?? 0) + Number(ordUsage?.count ?? 0);
+  }
   let total = 0;
   for (const [, sql] of PRODUCT_RELATED_QUERIES) {
     const params = sql.includes('OR') ? [sku, sku] : [sku];
@@ -591,6 +600,46 @@ export const registerCatalogV1Routes = (router) => {
     '/api/v1/products/:productId',
     async ({ db, auth, params }) => deleteProductV1(db, auth, params.productId),
     { permission: 'products' }
+  );
+
+  // INTERNAL: GET /internal/products — danh sách toàn bộ sản phẩm cho Inventory Service
+  router.get(
+    '/internal/products',
+    async ({ db }) => {
+      const rows = await db.all(
+        `SELECT sku, name, category, category_id, unit, price, cost_price, barcode,
+                capacity_weight, appearance_description, min_threshold, image_file,
+                COALESCE(status, N'ACTIVE') AS status
+         FROM products
+         ORDER BY sku`
+      );
+      return {
+        data: rows.map((row) => ({
+          ...mapProductV1(row),
+          categoryId: row.category_id ?? null,
+          capacityWeight: row.capacity_weight ?? null,
+          appearanceDescription: row.appearance_description ?? null,
+        })),
+      };
+    },
+    { internal: true }
+  );
+
+  // INTERNAL: PATCH /internal/products/:sku/cost-price — Inventory Service đồng bộ giá nhập mới nhất
+  router.patch(
+    '/internal/products/:sku/cost-price',
+    async ({ db, params, req }) => {
+      const sku = asText(params.sku);
+      const body = await readJsonBody(req);
+      const costPrice = body.costPrice === null ? null : Math.round(Number(body.costPrice));
+      if (!sku) throw badRequest('Thiếu mã SKU.');
+      if (costPrice !== null && (!Number.isFinite(costPrice) || costPrice < 0)) {
+        throw badRequest('costPrice không hợp lệ.');
+      }
+      await updateProductCostPrice(db, sku, costPrice);
+      return { data: { sku, costPrice } };
+    },
+    { internal: true }
   );
 
   // INTERNAL: POST /internal/products/batch — Order Service lấy giá bán chuẩn tại thời điểm thanh toán (BR-OD-02)

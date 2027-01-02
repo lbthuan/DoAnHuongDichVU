@@ -13,6 +13,11 @@ import {
 } from '../middleware/auth.mjs';
 import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
+import {
+  fetchInternalProductsMap,
+  fetchInternalStoresMap,
+  isSeparatedSoaDb,
+} from '../v1/crossServiceLookup.mjs';
 
 const asText = (value) => (typeof value === 'string' ? value.trim() : '');
 const STATUSES = ['DRAFT', 'COUNTED', 'CLOSED', 'CANCELLED'];
@@ -43,16 +48,32 @@ const mapItem = (row) => ({
 });
 
 const getAudit = async (db, id) => {
-  const row = await db.get(
-    `SELECT a.id, a.branch_id, b.name AS branch_name, a.status, a.note,
-            a.created_by_user_id, a.created_by_name, a.created_at,
-            a.closed_by_name, a.closed_at
-     FROM stock_audits a
-     LEFT JOIN branches b ON b.id = a.branch_id
-     WHERE a.id = ?`,
-    id
-  );
-  if (!row) return null;
+  const separatedIdentity = isSeparatedSoaDb(db, 'StoreIdentityDB');
+  const [rawRow, storesMap] = await Promise.all([
+    separatedIdentity
+      ? db.get(
+          `SELECT a.id, a.branch_id, a.status, a.note,
+                  a.created_by_user_id, a.created_by_name, a.created_at,
+                  a.closed_by_name, a.closed_at
+           FROM stock_audits a
+           WHERE a.id = ?`,
+          id
+        )
+      : db.get(
+          `SELECT a.id, a.branch_id, b.name AS branch_name, a.status, a.note,
+                  a.created_by_user_id, a.created_by_name, a.created_at,
+                  a.closed_by_name, a.closed_at
+           FROM stock_audits a
+           LEFT JOIN branches b ON b.id = a.branch_id
+           WHERE a.id = ?`,
+          id
+        ),
+    separatedIdentity ? fetchInternalStoresMap() : Promise.resolve(null),
+  ]);
+  if (!rawRow) return null;
+  const row = separatedIdentity
+    ? { ...rawRow, branch_name: storesMap.get(rawRow.branch_id)?.name ?? null }
+    : rawRow;
   const items = await db.all(
     `SELECT sku, product_name, unit, system_quantity, counted_quantity, difference
      FROM stock_audit_items
@@ -115,7 +136,17 @@ export const list = async (db, auth, query = {}) => {
   const size = query.size !== undefined ? Number.parseInt(query.size, 10) : undefined;
   const usePaging = Number.isInteger(page) && page > 0 && Number.isInteger(size) && size > 0;
 
-  let sql = `SELECT a.id, a.branch_id, b.name AS branch_name, a.status, a.note,
+  const separatedIdentity = isSeparatedSoaDb(db, 'StoreIdentityDB');
+  let sql = separatedIdentity
+    ? `SELECT a.id, a.branch_id, a.status, a.note,
+              a.created_by_name, a.created_at, a.closed_by_name, a.closed_at,
+              (SELECT COUNT(*) FROM stock_audit_items i WHERE i.audit_id = a.id) AS item_count,
+              (SELECT COUNT(*) FROM stock_audit_items i
+               WHERE i.audit_id = a.id AND i.counted_quantity IS NOT NULL) AS counted_item_count
+       FROM stock_audits a
+       ${clause}
+       ORDER BY a.created_at DESC, a.id DESC`
+    : `SELECT a.id, a.branch_id, b.name AS branch_name, a.status, a.note,
             a.created_by_name, a.created_at, a.closed_by_name, a.closed_at,
             (SELECT COUNT(*) FROM stock_audit_items i WHERE i.audit_id = a.id) AS item_count,
             (SELECT COUNT(*) FROM stock_audit_items i
@@ -130,7 +161,13 @@ export const list = async (db, auth, query = {}) => {
     sql += ' OFFSET ? ROWS FETCH NEXT ? ROWS ONLY';
     pagingParams.push(offset, Math.min(size, 100));
   }
-  const rows = await db.all(sql, ...pagingParams);
+  const [rawRows, storesMap] = await Promise.all([
+    db.all(sql, ...pagingParams),
+    separatedIdentity ? fetchInternalStoresMap() : Promise.resolve(null),
+  ]);
+  const rows = separatedIdentity
+    ? rawRows.map((row) => ({ ...row, branch_name: storesMap.get(row.branch_id)?.name ?? null }))
+    : rawRows;
 
   const meta = { total };
   if (usePaging) {
@@ -160,14 +197,26 @@ export const create = async (db, auth, body = {}, options = {}) => {
   }
   const branch = await assertCanWrite(db, auth, branchId);
 
-  const inventoryRows = await db.all(
-    `SELECT i.sku, i.quantity, p.name, p.unit
-     FROM inventory i
-     JOIN products p ON p.sku = i.sku
-     WHERE i.branch_id = ?
-     ORDER BY i.sku`,
-    branchId
-  );
+  let inventoryRows;
+  if (isSeparatedSoaDb(db, 'StoreCatalogDB')) {
+    const [rawInv, productsMap] = await Promise.all([
+      db.all('SELECT sku, quantity FROM inventory WHERE branch_id = ? ORDER BY sku', branchId),
+      fetchInternalProductsMap(),
+    ]);
+    inventoryRows = rawInv.map((row) => {
+      const p = productsMap.get(row.sku);
+      return { sku: row.sku, quantity: row.quantity, name: p?.name ?? row.sku, unit: p?.unit ?? '' };
+    });
+  } else {
+    inventoryRows = await db.all(
+      `SELECT i.sku, i.quantity, p.name, p.unit
+       FROM inventory i
+       JOIN products p ON p.sku = i.sku
+       WHERE i.branch_id = ?
+       ORDER BY i.sku`,
+      branchId
+    );
+  }
 
   let rows = inventoryRows;
   if (Array.isArray(body.items)) {

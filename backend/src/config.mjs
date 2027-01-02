@@ -130,6 +130,15 @@ export const config = {
     integration: positivePort(env('INTEGRATION_PORT', ''), 5006),
     report: positivePort(env('REPORT_PORT', ''), 5007),
   },
+  /** Tên 6 database tách riêng cho từng microservice (NFR-06). Report Service không sở hữu DB. */
+  serviceDatabases: {
+    identity: env('IDENTITY_DB_NAME', 'StoreIdentityDB'),
+    catalog: env('CATALOG_DB_NAME', 'StoreCatalogDB'),
+    inventory: env('INVENTORY_DB_NAME', 'StoreInventoryDB'),
+    order: env('ORDER_DB_NAME', 'StoreOrderDB'),
+    loyalty: env('LOYALTY_DB_NAME', 'StoreLoyaltyDB'),
+    integration: env('INTEGRATION_DB_NAME', 'StoreIntegrationDB'),
+  },
   /** Host downstream cho gateway (Docker Network). Fallback 127.0.0.1 khi chạy local. */
   serviceHosts: {
     identity: env('IDENTITY_HOST', '127.0.0.1'),
@@ -155,4 +164,7 @@ if (config.env === 'production') {
 }
 
 /** Nhãn hiển thị của CSDL (dùng cho log và GET /api). */
-config.databaseLabel = `SQL Server ${config.sql.server}:${config.sql.port}/${config.sql.database}`;
+config.databaseLabel = env(
+  'DATABASE_LABEL',
+  `SQL Server ${config.sql.server}:${config.sql.port}/${config.sql.database}`
+);

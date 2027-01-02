@@ -18,6 +18,11 @@ import { readJsonBody } from '../http/respond.mjs';
 import { canAccessBranch, effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';
 import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import { executeIdempotent, requireIdempotencyKey } from './idempotency.mjs';
+import {
+  fetchInternalProductsMap,
+  fetchInternalStoresMap,
+  isSeparatedSoaDb,
+} from './crossServiceLookup.mjs';
 import * as transfersService from '../services/transfers.service.mjs';
 import * as auditsService from '../services/audits.service.mjs';
 import * as inventoryService from '../services/inventory.service.mjs';
@@ -67,6 +72,44 @@ export const listInventoryAlerts = async (db, auth, query = {}) => {
   const storeId = resolveAlertStoreId(auth, query.storeId);
   const page = clampPage(query.page);
   const size = clampSize(query.size, 50);
+
+  if (isSeparatedSoaDb(db, 'StoreCatalogDB')) {
+    const [invRows, productsMap, storesMap] = await Promise.all([
+      storeId
+        ? db.all('SELECT id, branch_id, sku, quantity, updated_at FROM inventory WHERE branch_id = ?', storeId)
+        : db.all('SELECT id, branch_id, sku, quantity, updated_at FROM inventory'),
+      fetchInternalProductsMap(),
+      fetchInternalStoresMap(),
+    ]);
+
+    const alerts = invRows
+      .map((row) => {
+        const p = productsMap.get(row.sku);
+        if (!p) return null;
+        if (Number(row.quantity ?? 0) > Number(p.minThreshold ?? 0)) return null;
+        return {
+          ...row,
+          store_name: storesMap.get(row.branch_id)?.name ?? null,
+          name: p.name,
+          category: p.category,
+          unit: p.unit,
+          barcode: p.barcode ?? null,
+          min_threshold: p.minThreshold,
+        };
+      })
+      .filter(Boolean)
+      .sort(
+        (a, b) =>
+          (Number(b.min_threshold) - Number(b.quantity)) -
+            (Number(a.min_threshold) - Number(a.quantity)) ||
+          String(a.sku).localeCompare(String(b.sku))
+      );
+
+    const total = alerts.length;
+    const slice = alerts.slice((page - 1) * size, (page - 1) * size + size);
+    return { data: slice.map(mapAlertRow), meta: { page, size, total } };
+  }
+
   const where = ['i.quantity <= p.min_threshold'];
   const params = [];
   if (storeId) {
@@ -157,6 +200,58 @@ export const registerInventoryV1Routes = (router) => {
       const size = clampSize(query.size, 50);
       const keyword = asText(query.keyword);
       const lowStockOnly = query.lowStockOnly === 'true' || query.lowStockOnly === '1';
+
+      if (isSeparatedSoaDb(db, 'StoreCatalogDB')) {
+        const [invRows, productsMap] = await Promise.all([
+          storeId
+            ? db.all(
+                'SELECT id, branch_id, sku, quantity, updated_at FROM inventory WHERE branch_id = ? ORDER BY sku',
+                storeId
+              )
+            : db.all('SELECT id, branch_id, sku, quantity, updated_at FROM inventory ORDER BY sku'),
+          fetchInternalProductsMap(asText(req.headers['x-trace-id'])),
+        ]);
+        const kw = keyword.toLowerCase();
+        const filtered = invRows
+          .map((row) => {
+            const p = productsMap.get(row.sku);
+            if (!p) return null;
+            return { row, p };
+          })
+          .filter(Boolean)
+          .filter(({ row, p }) => {
+            if (lowStockOnly && Number(row.quantity) > Number(p.minThreshold)) return false;
+            if (kw) {
+              const nameMatch = String(p.name ?? '').toLowerCase().includes(kw);
+              const skuMatch = String(row.sku ?? '').toLowerCase().includes(kw);
+              const barcodeMatch = String(p.barcode ?? '').toLowerCase().includes(kw);
+              if (!nameMatch && !skuMatch && !barcodeMatch) return false;
+            }
+            return true;
+          });
+
+        const total = filtered.length;
+        const slice = filtered.slice((page - 1) * size, (page - 1) * size + size);
+        return {
+          data: slice.map(({ row, p }) => ({
+            inventoryId: row.id,
+            storeId: row.branch_id,
+            productId: row.sku,
+            sku: row.sku,
+            name: p.name,
+            category: p.category,
+            unit: p.unit,
+            sellingPrice: p.price,
+            barcode: p.barcode ?? null,
+            quantity: row.quantity,
+            minQuantity: p.minThreshold,
+            isLowStock: Number(row.quantity) <= Number(p.minThreshold),
+            productStatus: p.status ?? 'ACTIVE',
+            updatedAt: row.updated_at,
+          })),
+          meta: { page, size, total },
+        };
+      }
 
       const where = [];
       const params = [];
@@ -561,6 +656,19 @@ export const registerInventoryV1Routes = (router) => {
     '/internal/inventories/alerts/count',
     async ({ db, query }) => {
       const storeId = asText(query.storeId || query.branchId);
+      if (isSeparatedSoaDb(db, 'StoreCatalogDB')) {
+        const [invRows, productsMap] = await Promise.all([
+          storeId
+            ? db.all('SELECT sku, quantity FROM inventory WHERE branch_id = ?', storeId)
+            : db.all('SELECT sku, quantity FROM inventory'),
+          fetchInternalProductsMap(),
+        ]);
+        const count = invRows.filter((row) => {
+          const p = productsMap.get(row.sku);
+          return p && Number(row.quantity ?? 0) <= Number(p.minThreshold ?? 0);
+        }).length;
+        return { data: { count } };
+      }
       const where = ['i.quantity <= p.min_threshold'];
       const params = [];
       if (storeId) {
@@ -575,6 +683,66 @@ export const registerInventoryV1Routes = (router) => {
         ...params
       );
       return { data: { count: Number(row?.total ?? 0) } };
+    },
+    { internal: true }
+  );
+
+  // INTERNAL: GET /internal/inventories/store-usage?storeId=...
+  router.get(
+    '/internal/inventories/store-usage',
+    async ({ db, query }) => {
+      const storeId = asText(query.storeId);
+      if (!storeId) return { data: { count: 0 } };
+      const checks = [
+        ['SELECT COUNT(*) AS total FROM inventory WHERE branch_id = ?', [storeId]],
+        ['SELECT COUNT(*) AS total FROM stock_transfers WHERE from_branch_id = ? OR to_branch_id = ?', [storeId, storeId]],
+        ['SELECT COUNT(*) AS total FROM inventory_lots WHERE branch_id = ?', [storeId]],
+        ['SELECT COUNT(*) AS total FROM purchase_drafts WHERE branch_id = ?', [storeId]],
+        ['SELECT COUNT(*) AS total FROM expired_disposals WHERE branch_id = ?', [storeId]],
+        ['SELECT COUNT(*) AS total FROM expired_disposal_drafts WHERE branch_id = ?', [storeId]],
+        ['SELECT COUNT(*) AS total FROM stock_audits WHERE branch_id = ?', [storeId]],
+      ];
+      let count = 0;
+      for (const [sql, params] of checks) {
+        const row = await db.get(sql, ...params);
+        count += Number(row?.total ?? 0);
+      }
+      return { data: { count } };
+    },
+    { internal: true }
+  );
+
+  // INTERNAL: GET /internal/inventories/product-usage?sku=...
+  router.get(
+    '/internal/inventories/product-usage',
+    async ({ db, query }) => {
+      const sku = asText(query.sku);
+      if (!sku) return { data: { count: 0 } };
+      const checks = [
+        ['SELECT COUNT(*) AS total FROM inventory WHERE sku = ?', [sku]],
+        [
+          `SELECT COUNT(*) AS total FROM stock_transfer_items sti
+           LEFT JOIN inventory i ON i.id = sti.item_id
+           WHERE sti.item_id = ? OR i.sku = ?`,
+          [sku, sku],
+        ],
+        [
+          `SELECT COUNT(*) AS total FROM stock_transfer_shortage_lines s
+           LEFT JOIN inventory i ON i.id = s.item_id
+           WHERE s.item_id = ? OR i.sku = ?`,
+          [sku, sku],
+        ],
+        ['SELECT COUNT(*) AS total FROM inventory_lots WHERE sku = ?', [sku]],
+        ['SELECT COUNT(*) AS total FROM expired_disposals WHERE sku = ?', [sku]],
+        ['SELECT COUNT(*) AS total FROM expired_disposal_drafts WHERE sku = ?', [sku]],
+        ['SELECT COUNT(*) AS total FROM stock_audit_items WHERE sku = ?', [sku]],
+      ];
+      let count = 0;
+      for (const [sql, params] of checks) {
+        const row = await db.get(sql, ...params);
+        count += Number(row?.total ?? 0);
+      }
+      return { data: { count } };
     },
     { internal: true }
   );

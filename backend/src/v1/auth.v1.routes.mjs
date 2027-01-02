@@ -4,7 +4,7 @@
  */
 import crypto from 'node:crypto';
 import { readJsonBody } from '../http/respond.mjs';
-import { signToken, verifyToken } from '../middleware/auth.mjs';
+import { authenticate, signToken, verifyToken } from '../middleware/auth.mjs';
 import { verifyPassword, hashPassword } from '../utils/password.mjs';
 import { AppError, badRequest, unauthorized } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
@@ -338,5 +338,25 @@ export const registerAuthV1Routes = (router) => {
       };
     },
     { permission: null }
+  );
+
+  // INTERNAL: GET /internal/auth/verify — các microservice khác ủy quyền xác thực token & quyền
+  router.get(
+    '/internal/auth/verify',
+    async ({ db, req }) => {
+      const auth = await authenticate(db, req);
+      const permissions = {};
+      if (auth.staffId) {
+        const rows = await db.all(
+          'SELECT permission, enabled FROM staff_permissions WHERE staff_id = ?',
+          auth.staffId
+        );
+        for (const row of rows) {
+          permissions[row.permission] = !!row.enabled;
+        }
+      }
+      return { data: { ...auth, permissions } };
+    },
+    { internal: true }
   );
 };

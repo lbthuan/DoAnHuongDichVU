@@ -8,23 +8,26 @@ import { config } from './config.mjs';
 import { createApp } from './app.mjs';
 import { closeDatabase, getDatabase, getPool } from './db/connection.mjs';
 
-export const startService = async ({ name, port, registerRoutes, onStart }) => {
+export const startService = async ({ name, port, registerRoutes, onStart, requiresDb = true }) => {
   let stopBackground = null;
+  let db = null;
 
-  try {
-    await getPool();
-  } catch (error) {
-    console.error('');
-    console.error(`  [${name}] Không kết nối được CSDL: ${config.databaseLabel}`);
-    console.error(`  ${error.message}`);
-    console.error('  Kiểm tra SQL_SERVER / SQL_DATABASE / SQL_USER / SQL_PASSWORD trong backend/.env');
-    console.error('  rồi chạy lại. Tạo schema + dữ liệu: npm run db:init');
-    console.error('');
-    process.exit(1);
+  if (requiresDb) {
+    try {
+      await getPool();
+    } catch (error) {
+      console.error('');
+      console.error(`  [${name}] Không kết nối được CSDL: ${config.databaseLabel}`);
+      console.error(`  ${error.message}`);
+      console.error('  Kiểm tra SQL_SERVER / SQL_DATABASE / SQL_USER / SQL_PASSWORD trong backend/.env');
+      console.error('  rồi chạy lại. Tạo schema + dữ liệu: npm run db:init:soa (hoặc npm run db:init)');
+      console.error('');
+      process.exit(1);
+    }
+    db = getDatabase();
   }
 
-  const db = getDatabase();
-  const app = createApp({ name, registerRoutes });
+  const app = createApp({ name, registerRoutes, db });
 
   const server = http.createServer((req, res) => {
     const startedAt = Date.now();

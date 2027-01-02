@@ -2,7 +2,7 @@
 --  Store Manager — dữ liệu seed cho SQL Server (database: StoreApp)
 --  Sinh từ backend/db/store.db. Chạy SAU schema.sql:
 --    sqlcmd -S 127.0.0.1,1433 -E -d StoreApp -i backend/sqlserver/seed.sql
---  Thời gian dùng DATEADD(..., SYSDATETIME()) để dữ liệu demo luôn mới.
+--  Thời gian dùng DATEADD(..., SYSUTCDATETIME()) để dữ liệu demo luôn mới.
 -- =====================================================================
 
 SET NOCOUNT ON;
@@ -41,64 +41,64 @@ INSERT INTO dbo.products (sku, name, category, unit, price, barcode, min_thresho
 GO
 
 -- inventory (44 dòng)
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i1', N'b1', N'SP-001', 24, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i2', N'b1', N'SP-002', 36, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i3', N'b1', N'SP-003', 18, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i4', N'b1', N'SP-004', 12, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i5', N'b1', N'SP-005', 30, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i6', N'b1', N'SP-006', 20, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i7', N'b1', N'SP-007', 16, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i8', N'b1', N'SP-008', 9, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i9', N'b1', N'SP-009', 14, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i10', N'b1', N'SP-010', 40, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i11', N'b1', N'SP-011', 25, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i12', N'b1', N'SP-012', 3, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i13', N'b1', N'SP-013', 6, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i14', N'b1', N'SP-014', 28, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i15', N'b1', N'SP-015', 15, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i16', N'b1', N'SP-016', 22, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i17', N'b1', N'SP-017', 11, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i18', N'b1', N'SP-018', 7, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i19', N'b1', N'SP-019', 0, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i20', N'b1', N'SP-020', 18, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i21', N'b2', N'SP-001', 18, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i22', N'b2', N'SP-002', 24, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i23', N'b2', N'SP-003', 12, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i24', N'b2', N'SP-005', 20, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i25', N'b2', N'SP-006', 15, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i26', N'b2', N'SP-007', 12, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i27', N'b2', N'SP-008', 14, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i28', N'b2', N'SP-009', 12, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i29', N'b2', N'SP-010', 26, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i30', N'b2', N'SP-011', 16, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i31', N'b2', N'SP-014', 16, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i32', N'b2', N'SP-015', 12, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i33', N'b2', N'SP-019', 9, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i34', N'b2', N'SP-020', 14, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i35', N'b3', N'SP-001', 14, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i36', N'b3', N'SP-002', 20, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i37', N'b3', N'SP-004', 10, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i38', N'b3', N'SP-005', 18, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i39', N'b3', N'SP-006', 15, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i40', N'b3', N'SP-010', 30, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i41', N'b3', N'SP-011', 18, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i42', N'b3', N'SP-013', 12, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i43', N'b3', N'SP-016', 14, DATEADD(MINUTE, -35, SYSDATETIME()));
-INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i44', N'b3', N'SP-020', 15, DATEADD(MINUTE, -35, SYSDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i1', N'b1', N'SP-001', 24, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i2', N'b1', N'SP-002', 36, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i3', N'b1', N'SP-003', 18, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i4', N'b1', N'SP-004', 12, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i5', N'b1', N'SP-005', 30, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i6', N'b1', N'SP-006', 20, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i7', N'b1', N'SP-007', 16, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i8', N'b1', N'SP-008', 9, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i9', N'b1', N'SP-009', 14, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i10', N'b1', N'SP-010', 40, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i11', N'b1', N'SP-011', 25, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i12', N'b1', N'SP-012', 3, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i13', N'b1', N'SP-013', 6, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i14', N'b1', N'SP-014', 28, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i15', N'b1', N'SP-015', 15, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i16', N'b1', N'SP-016', 22, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i17', N'b1', N'SP-017', 11, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i18', N'b1', N'SP-018', 7, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i19', N'b1', N'SP-019', 0, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i20', N'b1', N'SP-020', 18, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i21', N'b2', N'SP-001', 18, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i22', N'b2', N'SP-002', 24, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i23', N'b2', N'SP-003', 12, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i24', N'b2', N'SP-005', 20, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i25', N'b2', N'SP-006', 15, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i26', N'b2', N'SP-007', 12, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i27', N'b2', N'SP-008', 14, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i28', N'b2', N'SP-009', 12, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i29', N'b2', N'SP-010', 26, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i30', N'b2', N'SP-011', 16, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i31', N'b2', N'SP-014', 16, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i32', N'b2', N'SP-015', 12, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i33', N'b2', N'SP-019', 9, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i34', N'b2', N'SP-020', 14, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i35', N'b3', N'SP-001', 14, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i36', N'b3', N'SP-002', 20, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i37', N'b3', N'SP-004', 10, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i38', N'b3', N'SP-005', 18, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i39', N'b3', N'SP-006', 15, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i40', N'b3', N'SP-010', 30, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i41', N'b3', N'SP-011', 18, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i42', N'b3', N'SP-013', 12, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i43', N'b3', N'SP-016', 14, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
+INSERT INTO dbo.inventory (id, branch_id, sku, quantity, updated_at) VALUES (N'i44', N'b3', N'SP-020', 15, DATEADD(MINUTE, -35, SYSUTCDATETIME()));
 GO
 
 -- orders (11 dòng)
-INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o1', N'HD-20261202-001', N'b1', N'st1', N'Nguyễn Minh Anh', N'Khách lẻ', NULL, N'COMPLETED', 20000, NULL, NULL, DATEADD(MINUTE, -281, SYSDATETIME()));
-INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o2', N'HD-20261202-002', N'b1', N'st2', N'Trần Hoàng Nam', N'Chị Thu Hà', N'0912 888 777', N'PENDING', 21000, NULL, NULL, DATEADD(MINUTE, -288, SYSDATETIME()));
-INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o3', N'HD-20261202-003', N'b1', N'st1', N'Nguyễn Minh Anh', N'Anh Quốc Bảo', NULL, N'COMPLETED', 48000, NULL, NULL, DATEADD(MINUTE, -333, SYSDATETIME()));
-INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o4', N'HD-20261202-004', N'b1', N'st2', N'Trần Hoàng Nam', N'Khách lẻ', NULL, N'CANCELLED', 10000, N'Khách đổi ý, không lấy hàng', DATEADD(MINUTE, -371, SYSDATETIME()), DATEADD(MINUTE, -371, SYSDATETIME()));
-INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o5', N'HD-20261201-018', N'b1', N'st1', N'Nguyễn Minh Anh', N'Anh Duy Khánh', NULL, N'COMPLETED', 42000, NULL, NULL, DATEADD(MINUTE, -1263, SYSDATETIME()));
-INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o6', N'HD-20261129-011', N'b1', N'st2', N'Trần Hoàng Nam', N'Chị Mai Linh', N'0938 444 555', N'COMPLETED', 27000, NULL, NULL, DATEADD(MINUTE, -4338, SYSDATETIME()));
-INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o7', N'HD-20261126-007', N'b1', N'st1', N'Nguyễn Minh Anh', N'Khách lẻ', NULL, N'COMPLETED', 60000, NULL, NULL, DATEADD(MINUTE, -8873, SYSDATETIME()));
-INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o8', N'HD-20261120-004', N'b1', N'st1', N'Nguyễn Minh Anh', N'Anh Tấn Phát', NULL, N'COMPLETED', 52000, NULL, NULL, DATEADD(MINUTE, -17198, SYSDATETIME()));
-INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o9', N'HD-20261202-021', N'b2', N'st5', N'Phạm Gia Hân', N'Khách lẻ', NULL, N'COMPLETED', 11000, NULL, NULL, DATEADD(MINUTE, -308, SYSDATETIME()));
-INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o10', N'HD-20261202-022', N'b2', N'st5', N'Phạm Gia Hân', N'Anh Hoài An', NULL, N'PENDING', 28000, NULL, NULL, DATEADD(MINUTE, -378, SYSDATETIME()));
-INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o11', N'HD-20261202-031', N'b3', N'st6', N'Đỗ Nhật Minh', N'Khách lẻ', NULL, N'COMPLETED', 40000, NULL, NULL, DATEADD(MINUTE, -388, SYSDATETIME()));
+INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o1', N'HD-20261202-001', N'b1', N'st1', N'Nguyễn Minh Anh', N'Khách lẻ', NULL, N'COMPLETED', 20000, NULL, NULL, DATEADD(MINUTE, -281, SYSUTCDATETIME()));
+INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o2', N'HD-20261202-002', N'b1', N'st2', N'Trần Hoàng Nam', N'Chị Thu Hà', N'0912 888 777', N'PENDING', 21000, NULL, NULL, DATEADD(MINUTE, -288, SYSUTCDATETIME()));
+INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o3', N'HD-20261202-003', N'b1', N'st1', N'Nguyễn Minh Anh', N'Anh Quốc Bảo', NULL, N'COMPLETED', 48000, NULL, NULL, DATEADD(MINUTE, -333, SYSUTCDATETIME()));
+INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o4', N'HD-20261202-004', N'b1', N'st2', N'Trần Hoàng Nam', N'Khách lẻ', NULL, N'CANCELLED', 10000, N'Khách đổi ý, không lấy hàng', DATEADD(MINUTE, -371, SYSUTCDATETIME()), DATEADD(MINUTE, -371, SYSUTCDATETIME()));
+INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o5', N'HD-20261201-018', N'b1', N'st1', N'Nguyễn Minh Anh', N'Anh Duy Khánh', NULL, N'COMPLETED', 42000, NULL, NULL, DATEADD(MINUTE, -1263, SYSUTCDATETIME()));
+INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o6', N'HD-20261129-011', N'b1', N'st2', N'Trần Hoàng Nam', N'Chị Mai Linh', N'0938 444 555', N'COMPLETED', 27000, NULL, NULL, DATEADD(MINUTE, -4338, SYSUTCDATETIME()));
+INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o7', N'HD-20261126-007', N'b1', N'st1', N'Nguyễn Minh Anh', N'Khách lẻ', NULL, N'COMPLETED', 60000, NULL, NULL, DATEADD(MINUTE, -8873, SYSUTCDATETIME()));
+INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o8', N'HD-20261120-004', N'b1', N'st1', N'Nguyễn Minh Anh', N'Anh Tấn Phát', NULL, N'COMPLETED', 52000, NULL, NULL, DATEADD(MINUTE, -17198, SYSUTCDATETIME()));
+INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o9', N'HD-20261202-021', N'b2', N'st5', N'Phạm Gia Hân', N'Khách lẻ', NULL, N'COMPLETED', 11000, NULL, NULL, DATEADD(MINUTE, -308, SYSUTCDATETIME()));
+INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o10', N'HD-20261202-022', N'b2', N'st5', N'Phạm Gia Hân', N'Anh Hoài An', NULL, N'PENDING', 28000, NULL, NULL, DATEADD(MINUTE, -378, SYSUTCDATETIME()));
+INSERT INTO dbo.orders (id, code, branch_id, cashier_id, cashier_name, customer_name, customer_phone, status, total_amount, cancel_reason, cancelled_at, created_at) VALUES (N'o11', N'HD-20261202-031', N'b3', N'st6', N'Đỗ Nhật Minh', N'Khách lẻ', NULL, N'COMPLETED', 40000, NULL, NULL, DATEADD(MINUTE, -388, SYSUTCDATETIME()));
 GO
 
 -- order_items (15 dòng)
@@ -120,11 +120,11 @@ INSERT INTO dbo.order_items (id, order_id, sku, name, quantity, price, total) VA
 GO
 
 -- stock_transfers (5 dòng)
-INSERT INTO dbo.stock_transfers (id, code, type, status, from_branch_id, to_branch_id, created_by_name, handler_name, receiver_name, handled_by_name, note, shortage_note, shortage_reported_at, created_at) VALUES (N't1', N'PCK-102', N'TRANSFER', N'PENDING', N'b2', N'b1', N'Phạm Gia Hân', N'Trần Hoàng Nam', N'Nguyễn Minh Anh', NULL, N'Bổ sung hàng cho chi nhánh Quận 1 trước cuối tuần.', NULL, NULL, DATEADD(MINUTE, -353, SYSDATETIME()));
-INSERT INTO dbo.stock_transfers (id, code, type, status, from_branch_id, to_branch_id, created_by_name, handler_name, receiver_name, handled_by_name, note, shortage_note, shortage_reported_at, created_at) VALUES (N't2', N'PNK-012', N'IMPORT', N'PENDING', NULL, N'b1', N'Lê Bảo Trâm', NULL, NULL, NULL, N'Nhập từ nhà cung cấp Vinamilk & Unilever.', NULL, NULL, DATEADD(MINUTE, -433, SYSDATETIME()));
-INSERT INTO dbo.stock_transfers (id, code, type, status, from_branch_id, to_branch_id, created_by_name, handler_name, receiver_name, handled_by_name, note, shortage_note, shortage_reported_at, created_at) VALUES (N't3', N'PCK-101', N'TRANSFER', N'CANCELLED', N'b1', N'b3', N'Đỗ Nhật Minh', NULL, NULL, N'Quản lý Nguyễn', N'Số lượng tồn chi nhánh Quận 1 không đủ để chuyển.', NULL, NULL, DATEADD(MINUTE, -2943, SYSDATETIME()));
-INSERT INTO dbo.stock_transfers (id, code, type, status, from_branch_id, to_branch_id, created_by_name, handler_name, receiver_name, handled_by_name, note, shortage_note, shortage_reported_at, created_at) VALUES (N't4', N'PNK-011', N'IMPORT', N'RECEIVED', NULL, N'b1', N'Lê Bảo Trâm', NULL, NULL, N'Quản lý Nguyễn', NULL, NULL, NULL, DATEADD(MINUTE, -6083, SYSDATETIME()));
-INSERT INTO dbo.stock_transfers (id, code, type, status, from_branch_id, to_branch_id, created_by_name, handler_name, receiver_name, handled_by_name, note, shortage_note, shortage_reported_at, created_at) VALUES (N't5', N'PNK-010', N'IMPORT', N'RECEIVED', NULL, N'b1', N'Lê Bảo Trâm', NULL, NULL, N'Quản lý Nguyễn', NULL, NULL, NULL, DATEADD(MINUTE, -13328, SYSDATETIME()));
+INSERT INTO dbo.stock_transfers (id, code, type, status, from_branch_id, to_branch_id, created_by_name, handler_name, receiver_name, handled_by_name, note, shortage_note, shortage_reported_at, created_at) VALUES (N't1', N'PCK-102', N'TRANSFER', N'PENDING', N'b2', N'b1', N'Phạm Gia Hân', N'Trần Hoàng Nam', N'Nguyễn Minh Anh', NULL, N'Bổ sung hàng cho chi nhánh Quận 1 trước cuối tuần.', NULL, NULL, DATEADD(MINUTE, -353, SYSUTCDATETIME()));
+INSERT INTO dbo.stock_transfers (id, code, type, status, from_branch_id, to_branch_id, created_by_name, handler_name, receiver_name, handled_by_name, note, shortage_note, shortage_reported_at, created_at) VALUES (N't2', N'PNK-012', N'IMPORT', N'PENDING', NULL, N'b1', N'Lê Bảo Trâm', NULL, NULL, NULL, N'Nhập từ nhà cung cấp Vinamilk & Unilever.', NULL, NULL, DATEADD(MINUTE, -433, SYSUTCDATETIME()));
+INSERT INTO dbo.stock_transfers (id, code, type, status, from_branch_id, to_branch_id, created_by_name, handler_name, receiver_name, handled_by_name, note, shortage_note, shortage_reported_at, created_at) VALUES (N't3', N'PCK-101', N'TRANSFER', N'CANCELLED', N'b1', N'b3', N'Đỗ Nhật Minh', NULL, NULL, N'Quản lý Nguyễn', N'Số lượng tồn chi nhánh Quận 1 không đủ để chuyển.', NULL, NULL, DATEADD(MINUTE, -2943, SYSUTCDATETIME()));
+INSERT INTO dbo.stock_transfers (id, code, type, status, from_branch_id, to_branch_id, created_by_name, handler_name, receiver_name, handled_by_name, note, shortage_note, shortage_reported_at, created_at) VALUES (N't4', N'PNK-011', N'IMPORT', N'RECEIVED', NULL, N'b1', N'Lê Bảo Trâm', NULL, NULL, N'Quản lý Nguyễn', NULL, NULL, NULL, DATEADD(MINUTE, -6083, SYSUTCDATETIME()));
+INSERT INTO dbo.stock_transfers (id, code, type, status, from_branch_id, to_branch_id, created_by_name, handler_name, receiver_name, handled_by_name, note, shortage_note, shortage_reported_at, created_at) VALUES (N't5', N'PNK-010', N'IMPORT', N'RECEIVED', NULL, N'b1', N'Lê Bảo Trâm', NULL, NULL, N'Quản lý Nguyễn', NULL, NULL, NULL, DATEADD(MINUTE, -13328, SYSUTCDATETIME()));
 GO
 
 -- stock_transfer_items (8 dòng)
@@ -145,12 +145,12 @@ GO
 GO
 
 -- staff (6 dòng)
-INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st1', N'b1', N'NV001', N'Nguyễn Minh Anh', N'090 123 4567', N'minhanh@cuahang.vn', N'Quản lý', N'ACTIVE', 1, 1, DATEADD(MINUTE, -37, SYSDATETIME()), DATEADD(MINUTE, -458303, SYSDATETIME()), DATEADD(MINUTE, -37, SYSDATETIME()), NULL, NULL);
-INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st2', N'b1', N'NV002', N'Trần Hoàng Nam', N'091 234 5678', N'hoangnam@cuahang.vn', N'Nhân viên', N'ACTIVE', 1, 1, DATEADD(MINUTE, -45, SYSDATETIME()), DATEADD(MINUTE, -181823, SYSDATETIME()), DATEADD(MINUTE, -45, SYSDATETIME()), NULL, NULL);
-INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st3', N'b1', N'NV003', N'Lê Ngọc Mai', N'093 345 6789', N'ngocmai@cuahang.vn', N'Nhân viên', N'ACTIVE', 0, 0, NULL, DATEADD(MINUTE, -181823, SYSDATETIME()), NULL, NULL, NULL);
-INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st4', N'b1', N'NV004', N'Phạm Tuấn Anh', N'094 456 7890', N'tuananh@cuahang.vn', N'Nhân viên', N'LOCKED', 1, 0, NULL, DATEADD(MINUTE, -181823, SYSDATETIME()), DATEADD(MINUTE, -12818, SYSDATETIME()), N'Nghỉ phép dài ngày, tạm khoá tài khoản', NULL);
-INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st5', N'b2', N'NV101', N'Phạm Gia Hân', N'090 911 1222', N'giahan@cuahang.vn', N'Quản lý', N'ACTIVE', 1, 1, DATEADD(MINUTE, -40, SYSDATETIME()), DATEADD(MINUTE, -181823, SYSDATETIME()), DATEADD(MINUTE, -40, SYSDATETIME()), NULL, NULL);
-INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st6', N'b3', N'NV201', N'Đỗ Nhật Minh', N'091 833 3444', N'nhatminh@cuahang.vn', N'Nhân viên', N'ACTIVE', 1, 1, DATEADD(MINUTE, -100, SYSDATETIME()), DATEADD(MINUTE, -181823, SYSDATETIME()), DATEADD(MINUTE, -100, SYSDATETIME()), NULL, NULL);
+INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st1', N'b1', N'NV001', N'Nguyễn Minh Anh', N'090 123 4567', N'minhanh@cuahang.vn', N'Quản lý', N'ACTIVE', 1, 1, DATEADD(MINUTE, -37, SYSUTCDATETIME()), DATEADD(MINUTE, -458303, SYSUTCDATETIME()), DATEADD(MINUTE, -37, SYSUTCDATETIME()), NULL, NULL);
+INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st2', N'b1', N'NV002', N'Trần Hoàng Nam', N'091 234 5678', N'hoangnam@cuahang.vn', N'Nhân viên', N'ACTIVE', 1, 1, DATEADD(MINUTE, -45, SYSUTCDATETIME()), DATEADD(MINUTE, -181823, SYSUTCDATETIME()), DATEADD(MINUTE, -45, SYSUTCDATETIME()), NULL, NULL);
+INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st3', N'b1', N'NV003', N'Lê Ngọc Mai', N'093 345 6789', N'ngocmai@cuahang.vn', N'Nhân viên', N'ACTIVE', 0, 0, NULL, DATEADD(MINUTE, -181823, SYSUTCDATETIME()), NULL, NULL, NULL);
+INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st4', N'b1', N'NV004', N'Phạm Tuấn Anh', N'094 456 7890', N'tuananh@cuahang.vn', N'Nhân viên', N'LOCKED', 1, 0, NULL, DATEADD(MINUTE, -181823, SYSUTCDATETIME()), DATEADD(MINUTE, -12818, SYSUTCDATETIME()), N'Nghỉ phép dài ngày, tạm khoá tài khoản', NULL);
+INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st5', N'b2', N'NV101', N'Phạm Gia Hân', N'090 911 1222', N'giahan@cuahang.vn', N'Quản lý', N'ACTIVE', 1, 1, DATEADD(MINUTE, -40, SYSUTCDATETIME()), DATEADD(MINUTE, -181823, SYSUTCDATETIME()), DATEADD(MINUTE, -40, SYSUTCDATETIME()), NULL, NULL);
+INSERT INTO dbo.staff (id, branch_id, code, name, phone, email, role, status, is_cashier, is_logged_in_pos, last_active_pos_at, joined_at, last_login_at, lock_reason, deleted_at) VALUES (N'st6', N'b3', N'NV201', N'Đỗ Nhật Minh', N'091 833 3444', N'nhatminh@cuahang.vn', N'Nhân viên', N'ACTIVE', 1, 1, DATEADD(MINUTE, -100, SYSUTCDATETIME()), DATEADD(MINUTE, -181823, SYSUTCDATETIME()), DATEADD(MINUTE, -100, SYSUTCDATETIME()), NULL, NULL);
 GO
 
 -- staff_permissions (42 dòng)

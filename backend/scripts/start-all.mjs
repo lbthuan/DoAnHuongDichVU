@@ -7,6 +7,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { config } from '../src/config.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const watch = process.argv.includes('--watch');
@@ -50,11 +51,19 @@ const stopAll = (code) => {
   setTimeout(() => process.exit(code), 500);
 };
 
+const useSingleDb = process.env.SQL_SINGLE_DB === 'true';
+
 for (const target of TARGETS) {
+  const serviceDb = !useSingleDb ? config.serviceDatabases?.[target.name] : undefined;
+  const childEnv = serviceDb
+    ? { ...process.env, SQL_DATABASE: serviceDb }
+    : target.name === 'gateway' && !useSingleDb
+      ? { ...process.env, DATABASE_LABEL: 'SQL Server (6 Isolated Microservice DBs)' }
+      : process.env;
   const child = spawn(process.execPath, [...(watch ? ['--watch'] : []), target.file], {
     cwd: ROOT_DIR,
     stdio: 'inherit',
-    env: process.env,
+    env: childEnv,
   });
   children.push(child);
 

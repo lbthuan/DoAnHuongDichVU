@@ -21,8 +21,8 @@ const clientAddress = (req) =>
   req.socket?.remoteAddress ||
   'unknown';
 
-export const createApp = ({ name, registerRoutes }) => {
-  const db = getDatabase();
+export const createApp = ({ name, registerRoutes, db }) => {
+  const effectiveDb = db === undefined ? getDatabase() : db;
   const router = createRouter();
   registerRoutes(router);
 
@@ -64,7 +64,7 @@ export const createApp = ({ name, registerRoutes }) => {
             data: {
               status: 'ok',
               service: name,
-              database: 'connected',
+              database: effectiveDb ? effectiveDb.databaseName || 'connected' : 'stateless-redis',
               uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
             },
           },
@@ -87,7 +87,7 @@ export const createApp = ({ name, registerRoutes }) => {
           throw unauthorized('Yêu cầu nội bộ không hợp lệ.');
         }
       } else if (!route.public) {
-        auth = await authenticate(db, req);
+        auth = await authenticate(effectiveDb, req);
         if (route.roles && !isSystemAdmin(auth)) {
           const mappedRole =
             auth.role === 'ADMIN'
@@ -99,7 +99,7 @@ export const createApp = ({ name, registerRoutes }) => {
             throw forbidden('Vai trò hiện tại không có quyền thực hiện thao tác này.');
           }
         }
-        await assertRequestPermission(db, auth, route);
+        await assertRequestPermission(effectiveDb, auth, route);
       }
 
       const query = Object.fromEntries(url.searchParams.entries());
@@ -115,7 +115,7 @@ export const createApp = ({ name, registerRoutes }) => {
       }
       let result;
       try {
-        result = await route.handler({ db, req, url, query, params, auth });
+        result = await route.handler({ db: effectiveDb, req, url, query, params, auth });
         if (loginKey) loginFailures.delete(loginKey);
       } catch (error) {
         if (loginKey && error?.code === 'INVALID_CREDENTIALS') {

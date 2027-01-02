@@ -3,6 +3,7 @@
  * cập nhật trạng thái và lưu chi tiết báo thiếu.
  */
 import { mapShortageLine, mapTransfer, mapTransferItem } from '../db/rows.mjs';
+import { fetchInternalStoresMap, isSeparatedSoaDb } from '../v1/crossServiceLookup.mjs';
 
 const selectItems = async (db, transferId) =>
   (
@@ -20,8 +21,20 @@ const selectShortage = async (db, transferId) =>
     )
   ).map(mapShortageLine);
 
-export const findTransferRow = (db, transferId) =>
-  db.get(
+export const findTransferRow = async (db, transferId) => {
+  if (isSeparatedSoaDb(db, 'StoreIdentityDB')) {
+    const [row, storesMap] = await Promise.all([
+      db.get('SELECT t.* FROM stock_transfers t WHERE t.id = ?', transferId),
+      fetchInternalStoresMap(),
+    ]);
+    if (!row) return null;
+    return {
+      ...row,
+      from_branch_name: row.from_branch_id ? storesMap.get(row.from_branch_id)?.name ?? null : null,
+      to_branch_name: storesMap.get(row.to_branch_id)?.name ?? null,
+    };
+  }
+  return db.get(
     `SELECT t.*, fb.name AS from_branch_name, tb.name AS to_branch_name
      FROM stock_transfers t
      LEFT JOIN branches fb ON fb.id = t.from_branch_id
@@ -29,6 +42,7 @@ export const findTransferRow = (db, transferId) =>
      WHERE t.id = ?`,
     transferId
   );
+};
 
 export const getTransfer = async (db, transferId) => {
   const row = await findTransferRow(db, transferId);
@@ -81,7 +95,10 @@ export const listTransfers = async (db, { branchId, type, status, direction, pag
   const p = usePaging ? Number(page) : null;
   const s = usePaging ? Math.min(Number(size), 100) : null;
 
-  let sql = `SELECT t.*, fb.name AS from_branch_name, tb.name AS to_branch_name
+  const separatedIdentity = isSeparatedSoaDb(db, 'StoreIdentityDB');
+  let sql = separatedIdentity
+    ? `SELECT t.* FROM stock_transfers t ${clause} ORDER BY t.created_at DESC, t.id DESC`
+    : `SELECT t.*, fb.name AS from_branch_name, tb.name AS to_branch_name
      FROM stock_transfers t
      LEFT JOIN branches fb ON fb.id = t.from_branch_id
      JOIN branches tb ON tb.id = t.to_branch_id
@@ -92,7 +109,17 @@ export const listTransfers = async (db, { branchId, type, status, direction, pag
     sql += ' OFFSET ? ROWS FETCH NEXT ? ROWS ONLY';
     pagingParams.push(offset, s);
   }
-  const rows = await db.all(sql, ...pagingParams);
+  const [rawRows, storesMap] = await Promise.all([
+    db.all(sql, ...pagingParams),
+    separatedIdentity ? fetchInternalStoresMap() : Promise.resolve(null),
+  ]);
+  const rows = separatedIdentity
+    ? rawRows.map((row) => ({
+        ...row,
+        from_branch_name: row.from_branch_id ? storesMap.get(row.from_branch_id)?.name ?? null : null,
+        to_branch_name: storesMap.get(row.to_branch_id)?.name ?? null,
+      }))
+    : rawRows;
 
   if (rows.length === 0) {
     return { rows: [], total };
