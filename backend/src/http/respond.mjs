@@ -1,7 +1,8 @@
 /**
  * Tiện ích HTTP dùng chung: CORS, envelope JSON, đọc body có giới hạn dung lượng.
- * Mọi response thành công đều có dạng `{ success, message?, data }`,
- * lỗi có dạng `{ success: false, error: { code, message, fields? } }`.
+ * Mọi response JSON dùng một envelope chuẩn v1:
+ * thành công `{ data, meta?, stale?, error: null }`,
+ * lỗi `{ data: null, error: { code, message, fields? } }`.
  */
 import { config } from '../config.mjs';
 import { AppError } from '../utils/errors.mjs';
@@ -30,13 +31,21 @@ export const sendJson = (res, status, payload, origin) => {
   res.end(body);
 };
 
-export const sendSuccess = (res, { data = null, message, status = 200 }, origin) =>
-  sendJson(
+export const sendSuccess = (res, result = {}, origin) => {
+  const { data = null, message, meta, status = 200, stale } = result;
+  const mergedMeta = { ...(meta ?? {}), ...(message ? { message } : {}) };
+  return sendJson(
     res,
     status,
-    { success: true, ...(message ? { message } : {}), data },
+    {
+      data,
+      ...(Object.keys(mergedMeta).length > 0 ? { meta: mergedMeta } : {}),
+      ...(stale !== undefined ? { stale } : {}),
+      error: null,
+    },
     origin
   );
+};
 
 export const sendError = (res, error, origin) => {
   const isAppError = error instanceof AppError;
@@ -47,7 +56,7 @@ export const sendError = (res, error, origin) => {
     res,
     status,
     {
-      success: false,
+      data: null,
       error: {
         code: isAppError ? error.code : 'INTERNAL_ERROR',
         message: isAppError ? error.message : 'Máy chủ gặp lỗi không mong muốn.',

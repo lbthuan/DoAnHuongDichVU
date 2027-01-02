@@ -3,7 +3,7 @@
  * Khuyến mãi & Khách hàng thân thiết (/api/v1/loyalty), Idempotency-Key
  * và phiên làm việc Heartbeat (/api/v1/auth/heartbeat).
  *
- * Giữ nguyên 100% bảng và cột cũ để Mobile App (/api/...) hoạt động không đổi.
+ * Giữ nguyên 100% bảng và cột cũ để API hiện tại hoạt động không đổi.
  */
 
 export const ensurePosAndLoyaltySchema = async (pool) => {

@@ -36,10 +36,6 @@ export const createApp = ({ name, registerRoutes }) => {
       return;
     }
 
-    const isSoaV1 =
-      (req.url ?? '').startsWith('/api/v1/') ||
-      (req.url ?? '') === '/api/v1' ||
-      (req.url ?? '').startsWith('/internal/');
     let isSoap = false;
 
     try {
@@ -51,11 +47,6 @@ export const createApp = ({ name, registerRoutes }) => {
       }
       const { pathname } = url;
       isSoap = pathname === '/soap' || pathname.startsWith('/soap/');
-      const useV1Envelope =
-        pathname.startsWith('/api/v1/') ||
-        pathname === '/api/v1' ||
-        pathname.startsWith('/internal/');
-
       // Health check cho API Gateway và monitoring (đặc tả: mỗi service có GET /health).
       if ((pathname === '/health' || pathname === '/api/health') && method === 'GET') {
         sendSuccess(
@@ -104,9 +95,7 @@ export const createApp = ({ name, registerRoutes }) => {
 
       const query = Object.fromEntries(url.searchParams.entries());
       const loginKey =
-        pathname === '/api/auth/login' || pathname === '/api/v1/auth/login'
-          ? clientAddress(req)
-          : null;
+        pathname === '/api/v1/auth/login' ? clientAddress(req) : null;
       if (loginKey) {
         const attempt = loginFailures.get(loginKey);
         if (attempt && attempt.expiresAt > Date.now() && attempt.count >= LOGIN_MAX_FAILURES) {
@@ -137,22 +126,7 @@ export const createApp = ({ name, registerRoutes }) => {
         return;
       }
 
-      if (useV1Envelope) {
-        const out = result ?? { data: null };
-        sendJson(
-          res,
-          out.status ?? 200,
-          {
-            data: out.data ?? null,
-            ...(out.meta ? { meta: out.meta } : {}),
-            ...(out.stale !== undefined ? { stale: out.stale } : {}),
-            error: null,
-          },
-          origin
-        );
-      } else {
-        sendSuccess(res, result ?? { data: null }, origin);
-      }
+      sendSuccess(res, result ?? { data: null }, origin);
     } catch (error) {
       if (isSoap) {
         const isAppError = error instanceof AppError;
@@ -168,25 +142,7 @@ export const createApp = ({ name, registerRoutes }) => {
         );
         return;
       }
-      if (isSoaV1) {
-        const isAppError = error instanceof AppError;
-        if (!isAppError) console.error('[backend] Lỗi không mong muốn:', error);
-        sendJson(
-          res,
-          isAppError ? error.status : 500,
-          {
-            data: null,
-            error: {
-              code: isAppError ? error.code : 'INTERNAL_ERROR',
-              message: isAppError ? error.message : 'Máy chủ gặp lỗi không mong muốn.',
-              ...(isAppError && error.fields ? { fields: error.fields } : {}),
-            },
-          },
-          origin
-        );
-      } else {
-        sendError(res, error, origin);
-      }
+      sendError(res, error, origin);
     }
   };
 };

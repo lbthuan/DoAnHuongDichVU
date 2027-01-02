@@ -4,7 +4,6 @@
  *   - GET /api/v1/staff/on-duty           (nhân viên đang hoạt động trong cửa sổ activeWindowMs)
  *
  * Đọc: mọi tài khoản đăng nhập; Manager/Staff chỉ xem chi nhánh được phân công (chi nhánh khác → 403).
- * Legacy /api/staff giữ nguyên, không sửa.
  */
 import { badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import { canAccessBranch, effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';

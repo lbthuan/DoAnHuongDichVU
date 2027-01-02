@@ -72,10 +72,18 @@ Toàn bộ CSDL (cấu trúc + dữ liệu) nằm trong 2 file `.sql`; `init.mjs
 tuần tự `schema.sql` → `seed.sql` khi khởi tạo lần đầu. Chạy lại `npm run db:init`
 sau khi cập nhật backend để áp dụng các migration không phá huỷ dữ liệu.
 
-Bảng: `branches`, `products`, `inventory`, `orders`, `order_items`,
-`stock_transfers`, `stock_transfer_items`, `stock_transfer_shortage_lines`,
-`staff`, `staff_branch_assignments` (chi nhánh chính và các chi nhánh được phân công),
-`staff_permissions`, `accounts`, `dashboard_overviews`, `revenue_points`.
+Bảng (32 bảng, đối chiếu `sqlserver/schema.sql` + các migration):
+- Danh mục & bán hàng: `branches`, `products`, `categories`, `inventory`, `orders`, `order_items`.
+- Kho & phiếu: `inventory_lots`, `stock_transfers`, `stock_transfer_items`,
+  `stock_transfer_shortage_lines`, `purchase_drafts`, `stock_audits`, `stock_audit_items`,
+  `expired_disposals`, `expired_disposal_evidence`, `expired_disposal_drafts`.
+- Nhân sự & tài khoản: `staff`, `staff_branch_assignments` (chi nhánh chính và các chi nhánh được phân công),
+  `staff_permissions`, `accounts`, `user_sessions`.
+- Loyalty: `loyalty_config`, `loyalty_customers`, `loyalty_promotions`, `loyalty_vouchers`,
+  `loyalty_point_transactions`.
+- Hệ thống: `notifications`, `idempotency_keys`, `dashboard_overviews`, `revenue_points`,
+  `invoice_sync_logs`, `app_migrations`.
+View `inventory_detail` gộp tồn kho + sản phẩm + cờ `is_low_stock`.
 `notifications` lưu thông báo theo tài khoản nhận; `recipient_user_id` liên kết
 `accounts.user_id`, trạng thái đọc dùng `is_read`/`read_at`, còn `target_path` và
 `entity_type`/`entity_id` dành cho điều hướng tới nghiệp vụ liên quan.
@@ -86,7 +94,7 @@ kho sinh thông báo `STOCK_IMPORT` cho nhân viên chi nhánh nhận hàng và 
 mọi nhân viên đang hoạt động và Admin nhận thông báo `PRICE_UPDATE` (giá cũ → giá mới). Job trong service `identity` chạy mỗi giờ xoá
 các dòng quá hạn; thông báo **chưa đọc** không bao giờ bị xoá tự động. Người
 dùng tự chọn thông báo để xoá: nút thùng rác ở màn hình Thông báo mở chế độ
-chọn, rồi gọi `DELETE /api/notifications` với body `{ "ids": [...] }`. Đổi hạn lưu bằng `NOTIFICATION_RETENTION_DAYS`,
+chọn, rồi gọi `DELETE /api/v1/notifications` với body `{ "ids": [...] }`. Đổi hạn lưu bằng `NOTIFICATION_RETENTION_DAYS`,
 `NOTIFICATION_RETENTION_DAYS_PERMISSION`, `NOTIFICATION_RETENTION_DAYS_DISPOSAL`
 trong `backend/.env`. Chỉ mục phục vụ truy vấn thông báo mới nhất/chưa đọc;
 `idempotency_key` dùng để chặn tạo trùng cho cùng một tài khoản.
@@ -125,19 +133,22 @@ nghiệp vụ, mỗi service một cổng riêng và `GET /health` riêng theo �
 | catalog | 5002 | sản phẩm (giá bán) |
 | inventory | 5003 | tồn kho, phiếu nhập, nháp phiếu nhập, chuyển kho, huỷ hàng hết hạn |
 | order | 5004 | đơn hàng |
-| loyalty | 5005 | khách hàng thân thiết (chưa triển khai — trả 501) |
-| integration | 5006 | hoá đơn điện tử / SOAP (chưa triển khai — trả 501) |
-| report | 5007 | dashboard, doanh thu, top sản phẩm (chỉ đọc) |
+| loyalty | 5005 | khách hàng thân thiết, khuyến mãi, voucher |
+| integration | 5006 | hoá đơn điện tử / SOAP, log đối soát |
+| report | 5007 | dashboard, doanh thu, top sản phẩm (chỉ đọc; cache in-memory TTL 2 phút, timeout 2000ms, trả `stale: true` khi dùng cache cũ) |
 
-Service chỉ mở trên `127.0.0.1`; app và web đi qua gateway. Gateway phục vụ
-đường dẫn `/api/...` mà app đang dùng; đường dẫn `/api/v1/...` trong đặc tả trả
-**501** vì hợp đồng tham số chưa khớp (backend dùng `branchId`, `limit`…).
+Service chỉ mở trên `127.0.0.1`; app và web đi qua gateway. Gateway chỉ định tuyến
+các đường dẫn chuẩn `/api/v1/...` (và SOAP `/soap/invoice`) — lớp routing legacy đã gỡ.
+Mọi phản hồi JSON dùng chung một envelope v1 `{ data, meta?, stale?, error }`; đường dẫn
+cũ trả **404**, đường dẫn `/api/v1/...` chưa mở trả **501 `NOT_IMPLEMENTED`**.
+`GET /health`, `GET /api/health` và `GET /api` (danh sách endpoint) giữ nguyên.
 Đổi cổng bằng `GATEWAY_PORT`, `IDENTITY_PORT`, `CATALOG_PORT`, `INVENTORY_PORT`,
 `ORDER_PORT`, `LOYALTY_PORT`, `INTEGRATION_PORT`, `REPORT_PORT` trong `backend/.env`.
 
 ```
 backend/
 ├── gateway/server.mjs        # API Gateway: định tuyến + header nội bộ
+├── gateway/routing.mjs       # bảng route v1/SOAP + resolveTarget
 ├── services/<tên>/server.mjs # entrypoint từng service (cổng riêng)
 ├── scripts/start-all.mjs     # npm start / npm run dev: chạy cả 8 tiến trình
 ├── sqlserver/
@@ -157,7 +168,7 @@ backend/
     ├── middleware/auth.mjs # Bearer token + phân quyền chi nhánh
     ├── repositories/       # chỉ SQL: catalog, orders, transfers, staff, dashboard
     ├── services/           # nghiệp vụ + transaction (dùng chung giữa service)
-    └── routes/             # khai báo endpoint, gom nhóm theo service (index.mjs)
+    └── routes/index.mjs    # gom nhóm route v1 theo service + ENDPOINTS cho GET /api
 ```
 
 Luồng một request: `client → gateway (định tuyến, gắn header) → service → app (auth, router) → route → service → repository → SQL Server`.
@@ -198,16 +209,16 @@ Tài khoản có trên CSDL demo hiện tại:
 
 ## Endpoint
 
-Xem `GET /api` hoặc `src/routes/index.mjs`; hợp đồng đầy đủ ở
-`BACKEND_API_SPEC.md`. Tất cả trả envelope:
+Xem `GET /api` hoặc `src/routes/index.mjs` (ENDPOINTS được gom trực tiếp từ các file
+`src/v1/*.routes.mjs`); toàn bộ API dùng `/api/v1/...` và một envelope v1 duy nhất:
 
 ```json
-{ "success": true, "message": "…", "data": { } }
+{ "data": { }, "meta": { "message": "…" }, "error": null }
 ```
 
-Lỗi: `{ "success": false, "error": { "code": "VALIDATION_ERROR", "message": "…", "fields": {} } }`.
+Lỗi: `{ "data": null, "error": { "code": "VALIDATION_ERROR", "message": "…", "fields": {} } }`.
 
-Health check công khai: `GET /api/health`.
+Health check công khai: `GET /api/health`. `BACKEND_API_SPEC.md` là hợp đồng cũ trước khi thống nhất `/api/v1/...`.
 
 ## Ảnh sản phẩm
 

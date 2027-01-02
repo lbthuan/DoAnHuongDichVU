@@ -265,6 +265,42 @@ test('dashboard: tính doanh thu theo chi nhánh, so sánh kỳ trước, quyề
   assert.equal(cached.stale, false);
 });
 
+test('dashboard v1: trả thêm profitAmount và profitIsEstimated, không đổi field cũ', async () => {
+  clearReportCache();
+  const base = makeDb();
+  const withProfit = (profitRow) => ({
+    async all(...args) {
+      return base.all(...args);
+    },
+    async get(sql, ...params) {
+      if (sql.includes('missing_cost_lines')) return profitRow;
+      return base.get(sql, ...params);
+    },
+  });
+  const now = new Date('2026-03-16T03:00:00Z');
+
+  const estimated = await getDashboardReport(
+    withProfit({ profit_amount: 42000, missing_cost_lines: 0, estimated_cost_lines: 1 }),
+    ADMIN,
+    { period: 'DAY' },
+    now
+  );
+  assert.equal(estimated.data.profitAmount, 42000);
+  assert.equal(estimated.data.profitIsEstimated, true);
+  assert.equal(estimated.data.revenue, 300000);
+  assert.equal(estimated.data.orderCount, 2);
+
+  clearReportCache();
+  const unavailable = await getDashboardReport(
+    withProfit({ profit_amount: 0, missing_cost_lines: 1, estimated_cost_lines: 0 }),
+    ADMIN,
+    { period: 'DAY' },
+    now
+  );
+  assert.equal(unavailable.data.profitAmount, null);
+  assert.equal(unavailable.data.profitIsEstimated, false);
+});
+
 test('revenue: gom doanh thu theo ngày giờ Việt Nam', async () => {
   clearReportCache();
   const db = makeDb();
