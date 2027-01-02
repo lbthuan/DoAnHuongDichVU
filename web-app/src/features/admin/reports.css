@@ -1,10 +1,4 @@
-/* Trang Báo cáo (M3) — dùng chung biến màu của admin.css / pos.css */
-
-.admin-banner.warning {
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.5);
-  color: #fcd34d;
-}
+/* Trang Báo cáo & KPI — KiotViet Cobalt Blue Light Theme */
 
 .report-filters {
   display: flex;
@@ -14,51 +8,50 @@
 }
 
 .report-filters .admin-field {
-  min-width: 150px;
-}
-
-.report-filters select,
-.report-filters input[type='date'] {
-  width: 100%;
-  padding: 9px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 13px;
-  font-family: inherit;
-}
-
-.report-filters select:focus,
-.report-filters input[type='date']:focus {
-  outline: none;
-  border-color: var(--primary);
+  min-width: 155px;
 }
 
 .report-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 12px;
-  margin-bottom: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
 }
 
 .report-card {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 16px;
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
+  border-top: 3px solid var(--primary);
+}
+
+.report-card.accent-green {
+  border-top-color: #2e7d56;
+}
+
+.report-card.accent-amber {
+  border-top-color: #c05621;
+}
+
+.report-card.accent-cyan {
+  border-top-color: #144632;
 }
 
 .report-card .label {
   color: var(--muted);
-  font-size: 12px;
-  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 8px;
 }
 
 .report-card .value {
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 800;
+  color: var(--text);
   line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 
 .report-card .sub {
@@ -68,16 +61,18 @@
 }
 
 .report-card .delta.up {
-  color: #6ee7b7;
+  color: var(--success);
+  font-weight: 700;
 }
 
 .report-card .delta.down {
-  color: #fca5a5;
+  color: var(--danger);
+  font-weight: 700;
 }
 
 .report-range-note {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
   margin-bottom: 12px;
 }
 
@@ -85,15 +80,15 @@
   display: flex;
   align-items: flex-end;
   gap: 6px;
-  height: 180px;
-  padding: 8px 4px 0;
+  height: 190px;
+  padding: 10px 4px 0;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
 }
 
 .report-bar-col {
   flex: 1 1 0;
-  min-width: 22px;
+  min-width: 24px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -104,15 +99,16 @@
 
 .report-bar {
   width: 100%;
-  max-width: 36px;
+  max-width: 38px;
   border-radius: 6px 6px 0 0;
-  background: var(--primary);
+  background: linear-gradient(180deg, var(--accent) 0%, var(--brand) 100%);
   min-height: 2px;
   transition: height 0.2s ease;
 }
 
 .report-bar-value {
   font-size: 10px;
+  font-weight: 600;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -120,13 +116,13 @@
 .report-bar-labels {
   display: flex;
   gap: 6px;
-  padding: 4px 4px 0;
+  padding: 6px 4px 0;
   overflow-x: auto;
 }
 
 .report-bar-label {
   flex: 1 1 0;
-  min-width: 22px;
+  min-width: 24px;
   text-align: center;
   font-size: 11px;
   color: var(--muted);
@@ -140,15 +136,15 @@
 
 .report-share-track {
   flex: 1;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--border);
+  height: 7px;
+  border-radius: 4px;
+  background: #e2e8f0;
   overflow: hidden;
-  min-width: 60px;
+  min-width: 70px;
 }
 
 .report-share-fill {
   height: 100%;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--primary);
 }

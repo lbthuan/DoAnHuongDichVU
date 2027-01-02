@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { AppLayout } from '../../components/AppLayout';
 import { ApiClientError } from '../../services/apiClient';
-import { useAuth } from '../../context/AuthContext';
 import {
   createCategory,
   deleteCategory,
@@ -21,7 +20,6 @@ const errorText = (err: unknown): string => {
 };
 
 export const CategoriesPage: React.FC = () => {
-  const { logout } = useAuth();
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -30,6 +28,7 @@ export const CategoriesPage: React.FC = () => {
   const [keyword, setKeyword] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -48,18 +47,20 @@ export const CategoriesPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const resetForm = () => {
     setEditingId(null);
     setName('');
+    setDescription('');
     setFormError(null);
   };
 
   const startEdit = (category: Category) => {
     setEditingId(category.id);
     setName(category.name);
+    setDescription(category.description ?? '');
     setFormError(null);
     setNotice(null);
   };
@@ -78,10 +79,10 @@ export const CategoriesPage: React.FC = () => {
     setSaving(true);
     try {
       if (editingId) {
-        await updateCategory(editingId, trimmed);
-        setNotice('Đã đổi tên danh mục.');
+        await updateCategory(editingId, trimmed, description.trim());
+        setNotice('Đã cập nhật danh mục.');
       } else {
-        await createCategory(trimmed);
+        await createCategory(trimmed, description.trim());
         setNotice('Đã thêm danh mục mới.');
       }
       resetForm();
@@ -113,154 +114,131 @@ export const CategoriesPage: React.FC = () => {
   };
 
   return (
-    <div className="admin-shell">
-      <div className="admin-container">
-        <div className="admin-topbar">
-          <div>
-            <h1>Danh mục sản phẩm</h1>
-            <p>Thêm, đổi tên và xoá danh mục.</p>
-          </div>
-          <nav className="admin-nav">
-            <Link className="admin-link" to="/admin/stores">
-              Chi nhánh
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/products">
-              Sản phẩm
-            </Link>
-            <Link className="admin-link" to="/admin/promotions">
-              Khuyến mãi
-            </Link>
-            <Link className="admin-link" to="/admin/reports">
-              Báo cáo
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/transfers">
-              Chuyển kho
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/alerts">
-              Cảnh báo tồn
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/audits">
-              Kiểm kê
-            </Link>
-            <Link className="admin-link" to="/admin/invoice-logs">
-              Log hoá đơn
-            </Link>
-            <Link className="admin-link" to="/admin/users">
-              Người dùng
-            </Link>
-            <Link className="admin-link" to="/notifications">
-              Thông báo
-            </Link>
-            <Link className="admin-link" to="/pos">
-              ← Về quầy bán hàng
-            </Link>
-            <button type="button" className="admin-link" onClick={() => void logout()}>
-              Đăng xuất
-            </button>
-          </nav>
-        </div>
+    <AppLayout
+      title="Danh mục sản phẩm"
+      subtitle="Thêm mới, cập nhật tên/mô tả và quản lý danh mục hàng hóa."
+    >
+      {notice && <div className="admin-banner success">{notice}</div>}
+      {loadError && <div className="admin-banner error">{loadError}</div>}
 
-        {notice && <div className="admin-banner success">{notice}</div>}
-        {loadError && <div className="admin-banner error">{loadError}</div>}
+      <div className="admin-card">
+        <h2>{editingId ? 'Sửa danh mục' : 'Thêm danh mục mới'}</h2>
+        {formError && <div className="admin-banner error">{formError}</div>}
 
-        <div className="admin-card">
-          <h2>{editingId ? 'Đổi tên danh mục' : 'Thêm danh mục'}</h2>
-          {formError && <div className="admin-banner error">{formError}</div>}
-
-          <form className="admin-form" onSubmit={handleSubmit}>
-            <div className="admin-field">
-              <label htmlFor="category-name">Tên danh mục</label>
-              <input
-                id="category-name"
-                type="text"
-                value={name}
-                maxLength={50}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="VD: Đồ uống"
-                disabled={saving}
-              />
-            </div>
-
-            <div className="admin-actions">
-              <button className="admin-btn primary" type="submit" disabled={saving}>
-                {saving ? 'Đang lưu...' : editingId ? 'Lưu thay đổi' : 'Thêm danh mục'}
-              </button>
-              {editingId && (
-                <button className="admin-btn" type="button" onClick={resetForm} disabled={saving}>
-                  Hủy sửa
-                </button>
-              )}
-            </div>
-          </form>
-        </div>
-
-        <div className="admin-card">
-          <h2>Danh sách danh mục</h2>
-
-          <form
-            className="inventory-filters"
-            onSubmit={(e) => {
-              e.preventDefault();
-              load(keyword);
-            }}
-          >
+        <form className="admin-form inventory-form-grid" onSubmit={handleSubmit}>
+          <div className="admin-field">
+            <label htmlFor="category-name">Tên danh mục</label>
             <input
+              id="category-name"
               type="text"
-              className="inventory-search"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              placeholder="Tìm theo tên danh mục..."
-              aria-label="Tìm danh mục"
+              value={name}
+              maxLength={50}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="VD: Đồ uống"
+              disabled={saving}
             />
-          </form>
+          </div>
+          <div className="admin-field">
+            <label htmlFor="category-description">Mô tả (tùy chọn)</label>
+            <input
+              id="category-description"
+              type="text"
+              value={description}
+              maxLength={250}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="VD: Nước giải khát, trà, cà phê đóng chai..."
+              disabled={saving}
+            />
+          </div>
 
-          {loading ? (
-            <div className="admin-empty">Đang tải danh sách...</div>
-          ) : categories.length === 0 ? (
-            <div className="admin-empty">Chưa có danh mục nào.</div>
-          ) : (
-            <div className="admin-table-wrap">
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th>Tên danh mục</th>
-                    <th>Số sản phẩm</th>
-                    <th>Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {categories.map((category) => (
-                    <tr key={category.id}>
-                      <td>{category.name}</td>
-                      <td>{category.productCount}</td>
-                      <td>
-                        <div className="admin-actions">
-                          <button
-                            className="admin-btn small"
-                            type="button"
-                            onClick={() => startEdit(category)}
-                            disabled={saving || deletingId === category.id}
-                          >
-                            Đổi tên
-                          </button>
-                          <button
-                            className="admin-btn small danger"
-                            type="button"
-                            onClick={() => handleDelete(category)}
-                            disabled={deletingId === category.id}
-                          >
-                            {deletingId === category.id ? 'Đang xoá...' : 'Xoá'}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+          <div className="admin-actions inventory-form-actions">
+            <button className="admin-btn primary" type="submit" disabled={saving}>
+              {saving ? 'Đang lưu...' : editingId ? 'Lưu thay đổi' : 'Thêm danh mục'}
+            </button>
+            {editingId && (
+              <button className="admin-btn" type="button" onClick={resetForm} disabled={saving}>
+                Hủy sửa
+              </button>
+            )}
+          </div>
+        </form>
       </div>
-    </div>
+
+      <div className="admin-card">
+        <h2>Danh sách danh mục ({categories.length})</h2>
+
+        <form
+          className="inventory-filters"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void load(keyword);
+          }}
+        >
+          <input
+            type="text"
+            className="inventory-search"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            placeholder="Tìm theo tên danh mục..."
+            aria-label="Tìm danh mục"
+          />
+          <button type="submit" className="admin-btn primary" disabled={loading}>
+            Tìm kiếm
+          </button>
+        </form>
+
+        {loading ? (
+          <div className="admin-empty">Đang tải danh sách...</div>
+        ) : categories.length === 0 ? (
+          <div className="admin-empty">Chưa có danh mục nào.</div>
+        ) : (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Tên danh mục</th>
+                  <th>Mô tả</th>
+                  <th>Số sản phẩm</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {categories.map((category) => (
+                  <tr key={category.id}>
+                    <td>
+                      <strong>{category.name}</strong>
+                    </td>
+                    <td>{category.description?.trim() ? category.description : '—'}</td>
+                    <td>
+                      <span className="admin-badge info">{category.productCount} SP</span>
+                    </td>
+                    <td>
+                      <div className="admin-actions">
+                        <button
+                          className="admin-btn small"
+                          type="button"
+                          onClick={() => startEdit(category)}
+                          disabled={saving || deletingId === category.id}
+                        >
+                          Sửa
+                        </button>
+                        <button
+                          className="admin-btn small danger"
+                          type="button"
+                          onClick={() => void handleDelete(category)}
+                          disabled={deletingId === category.id}
+                        >
+                          {deletingId === category.id ? 'Đang xoá...' : 'Xoá'}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </AppLayout>
   );
 };

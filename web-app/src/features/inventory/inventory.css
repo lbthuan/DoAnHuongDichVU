@@ -1,25 +1,13 @@
-/* Trang Sản phẩm & Danh mục (M8) — dùng chung biến màu của admin.css / pos.css */
+/* Trang Sản phẩm, Danh mục & Kho */
 
 .product-thumb {
-  max-width: 64px;
-  max-height: 64px;
-  width: auto;
-  height: auto;
-  object-fit: contain;
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
   border-radius: 8px;
   border: 1px solid var(--border);
-  background: var(--bg);
-}
-
-.admin-table th:first-child,
-.admin-table td:first-child {
-  width: 72px;
-  padding-left: 4px;
-}
-
-.admin-muted {
-  color: var(--muted);
-  font-size: 13px;
+  background: var(--panel-alt);
+  display: block;
 }
 
 .inventory-form-grid {
@@ -33,51 +21,21 @@
   grid-column: 1 / -1;
 }
 
-.admin-field input[type='number'] {
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 14px;
-}
-
-.admin-field textarea {
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 14px;
-  font-family: inherit;
-  resize: vertical;
-}
-
-.admin-field input[type='number']:focus,
-.admin-field textarea:focus {
-  outline: none;
-  border-color: var(--primary);
-}
-
-.admin-field input:disabled {
-  opacity: 0.6;
-}
-
 .inventory-filters {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-bottom: 14px;
 }
 
-.inventory-filters input,
+.inventory-filters input[type='text'],
+.inventory-filters input[type='date'],
 .inventory-filters select {
-  padding: 9px 12px;
+  padding: 8px 12px;
   border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
   color: var(--text);
   font-size: 13px;
 }
@@ -86,6 +44,7 @@
 .inventory-filters select:focus {
   outline: none;
   border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(27, 94, 67, 0.13);
 }
 
 .inventory-search {
@@ -102,9 +61,4 @@
   margin-top: 14px;
   color: var(--muted);
   font-size: 13px;
-}
-
-.admin-badge.inactive {
-  background: rgba(148, 163, 184, 0.18);
-  color: var(--muted);
 }

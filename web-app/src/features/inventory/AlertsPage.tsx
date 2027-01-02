@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ApiClientError } from '../../services/apiClient';
+import { AppLayout } from '../../components/AppLayout';
 import { useAuth } from '../../context/AuthContext';
+import { ApiClientError } from '../../services/apiClient';
 import { listStores, type Store } from '../admin/storesApi';
 import { listInventoryAlerts, type InventoryAlert } from './alertsApi';
 import '../admin/admin.css';
@@ -31,7 +31,7 @@ const formatDateTime = (iso: string | null | undefined): string => {
 };
 
 export const AlertsPage: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
 
   const [stores, setStores] = useState<Store[]>([]);
@@ -69,158 +69,128 @@ export const AlertsPage: React.FC = () => {
   }, [isAdmin]);
 
   useEffect(() => {
-    load(storeId, page);
+    void load(storeId, page);
   }, [load, storeId, page]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
-    <div className="admin-shell">
-      <div className="admin-container">
-        <div className="admin-topbar">
-          <div>
-            <h1>Cảnh báo tồn thấp</h1>
-            <p>Mặt hàng đang có tồn kho bằng hoặc thấp hơn mức tối thiểu.</p>
-          </div>
-          <nav className="admin-nav">
-            <Link className="admin-link" to="/admin/stores">
-              Chi nhánh
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/products">
-              Sản phẩm
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/categories">
-              Danh mục
-            </Link>
-            <Link className="admin-link" to="/admin/promotions">
-              Khuyến mãi
-            </Link>
-            <Link className="admin-link" to="/admin/reports">
-              Báo cáo
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/transfers">
-              Chuyển kho
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/audits">
-              Kiểm kê
-            </Link>
-            <Link className="admin-link" to="/admin/invoice-logs">
-              Log hoá đơn
-            </Link>
-            <Link className="admin-link" to="/admin/users">
-              Người dùng
-            </Link>
-            <Link className="admin-link" to="/notifications">
-              Thông báo
-            </Link>
-            <Link className="admin-link" to="/pos">
-              ← Về quầy bán hàng
-            </Link>
-            <button type="button" className="admin-link" onClick={() => void logout()}>
-              Đăng xuất
-            </button>
-          </nav>
-        </div>
+    <AppLayout
+      title="Cảnh báo tồn thấp"
+      subtitle="Các mặt hàng đang có số lượng tồn kho bằng hoặc thấp hơn ngưỡng tối thiểu."
+    >
+      {error && <div className="admin-banner error">{error}</div>}
 
-        {error && <div className="admin-banner error">{error}</div>}
-
-        <div className="admin-card">
+      <div className="admin-card">
+        <div className="admin-card-head">
           <h2>Danh sách cảnh báo ({total})</h2>
+          <button
+            type="button"
+            className="admin-btn small"
+            onClick={() => void load(storeId, page)}
+            disabled={loading}
+          >
+            Làm mới
+          </button>
+        </div>
 
-          <div className="inventory-filters">
-            {isAdmin ? (
-              <select
-                value={storeId}
-                onChange={(e) => {
-                  setStoreId(e.target.value);
-                  setPage(1);
-                }}
-                aria-label="Lọc theo chi nhánh"
-              >
-                <option value="">Tất cả chi nhánh</option>
-                {stores.map((store) => (
-                  <option key={store.id} value={store.id}>
-                    {store.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-                Chi nhánh: {user?.storeName ?? user?.storeId ?? '—'}
-              </span>
-            )}
-          </div>
-
-          {loading ? (
-            <div className="admin-empty">Đang tải danh sách...</div>
-          ) : alerts.length === 0 ? (
-            <div className="admin-empty">Không có mặt hàng nào dưới mức tối thiểu.</div>
+        <div className="inventory-filters">
+          {isAdmin ? (
+            <select
+              value={storeId}
+              onChange={(e) => {
+                setStoreId(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Lọc theo chi nhánh"
+            >
+              <option value="">Tất cả chi nhánh</option>
+              {stores.map((store) => (
+                <option key={store.id} value={store.id}>
+                  {store.name}
+                </option>
+              ))}
+            </select>
           ) : (
-            <div className="admin-table-wrap">
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    {isAdmin && <th>Chi nhánh</th>}
-                    <th>SKU</th>
-                    <th>Sản phẩm</th>
-                    <th>Danh mục</th>
-                    <th>Tồn hiện tại</th>
-                    <th>Mức tối thiểu</th>
-                    <th>Còn thiếu</th>
-                    <th>Cập nhật</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {alerts.map((alert) => (
-                    <tr key={alert.inventoryId}>
-                      {isAdmin && <td>{alert.storeName ?? alert.storeId}</td>}
-                      <td>{alert.sku}</td>
-                      <td>{alert.name}</td>
-                      <td>{alert.category}</td>
-                      <td>
-                        {alert.quantity} {alert.unit}
-                      </td>
-                      <td>{alert.minQuantity}</td>
-                      <td>
-                        <span className="admin-badge inactive">
-                          {alert.shortageQuantity} {alert.unit}
-                        </span>
-                      </td>
-                      <td>{formatDateTime(alert.updatedAt)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {!loading && totalPages > 1 && (
-            <div className="inventory-pager">
-              <span>
-                Trang {page}/{totalPages}
-              </span>
-              <div className="admin-actions">
-                <button
-                  className="admin-btn small"
-                  type="button"
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  disabled={page <= 1}
-                >
-                  ← Trang trước
-                </button>
-                <button
-                  className="admin-btn small"
-                  type="button"
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={page >= totalPages}
-                >
-                  Trang sau →
-                </button>
-              </div>
-            </div>
+            <span className="admin-muted">
+              Chi nhánh: <strong>{user?.storeName ?? user?.storeId ?? '—'}</strong>
+            </span>
           )}
         </div>
+
+        {loading ? (
+          <div className="admin-empty">Đang tải danh sách...</div>
+        ) : alerts.length === 0 ? (
+          <div className="admin-empty">Không có mặt hàng nào dưới mức tối thiểu.</div>
+        ) : (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  {isAdmin && <th>Chi nhánh</th>}
+                  <th>SKU</th>
+                  <th>Sản phẩm</th>
+                  <th>Danh mục</th>
+                  <th>Tồn hiện tại</th>
+                  <th>Mức tối thiểu</th>
+                  <th>Còn thiếu</th>
+                  <th>Cập nhật</th>
+                </tr>
+              </thead>
+              <tbody>
+                {alerts.map((alert) => (
+                  <tr key={alert.inventoryId}>
+                    {isAdmin && <td>{alert.storeName ?? alert.storeId}</td>}
+                    <td>
+                      <strong>{alert.sku}</strong>
+                    </td>
+                    <td>{alert.name}</td>
+                    <td>{alert.category}</td>
+                    <td>
+                      <strong style={{ color: alert.quantity <= 0 ? 'var(--danger)' : 'var(--warning)' }}>
+                        {alert.quantity} {alert.unit}
+                      </strong>
+                    </td>
+                    <td>{alert.minQuantity}</td>
+                    <td>
+                      <span className={alert.quantity <= 0 ? 'admin-badge danger' : 'admin-badge warning'}>
+                        Thiếu {alert.shortageQuantity} {alert.unit}
+                      </span>
+                    </td>
+                    <td>{formatDateTime(alert.updatedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {!loading && totalPages > 1 && (
+          <div className="inventory-pager">
+            <span>
+              Trang {page}/{totalPages}
+            </span>
+            <div className="admin-actions">
+              <button
+                className="admin-btn small"
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page <= 1}
+              >
+                ← Trang trước
+              </button>
+              <button
+                className="admin-btn small"
+                type="button"
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={page >= totalPages}
+              >
+                Trang sau →
+              </button>
+            </div>
+          </div>
+        )}
       </div>
-    </div>
+    </AppLayout>
   );
 };
