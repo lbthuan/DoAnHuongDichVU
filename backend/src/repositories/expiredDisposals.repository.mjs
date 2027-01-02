@@ -1,4 +1,9 @@
 import { newId } from '../utils/ids.mjs';
+import {
+  fetchInternalProductsMap,
+  fetchInternalStoresMap,
+  isSeparatedSoaDb,
+} from '../v1/crossServiceLookup.mjs';
 
 const dateOnly = (value) => value instanceof Date
   ? `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
@@ -41,9 +46,39 @@ export const listExpiryLots = async (db, { branchId, sku, status = 'ALL' }) => {
   const params = [];
   if (branchId) { conditions.push('lot.branch_id = ?'); params.push(branchId); }
   if (sku) { conditions.push('lot.sku = ?'); params.push(sku); }
-  if (status === 'EXPIRED') conditions.push('lot.expiry_date < CAST(GETDATE() AS date)');
-  else if (status === 'UPCOMING') conditions.push('lot.expiry_date >= CAST(GETDATE() AS date)');
+  if (status === 'EXPIRED') conditions.push('lot.expiry_date < CAST(SYSUTCDATETIME() AS date)');
+  else if (status === 'UPCOMING') conditions.push('lot.expiry_date >= CAST(SYSUTCDATETIME() AS date)');
   else if (status !== 'ALL') throw new Error('Unsupported expiry lot status');
+  if (isSeparatedSoaDb(db, 'StoreCatalogDB') || isSeparatedSoaDb(db, 'StoreIdentityDB')) {
+    const [rawRows, productsMap, storesMap] = await Promise.all([
+      db.all(
+        `SELECT lot.*, st.code AS source_receipt_code
+         FROM inventory_lots lot
+         LEFT JOIN stock_transfers st ON st.id = lot.source_transfer_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY lot.expiry_date, lot.created_at`,
+        ...params
+      ),
+      fetchInternalProductsMap(),
+      fetchInternalStoresMap(),
+    ]);
+    const rows = rawRows
+      .map((row) => {
+        const p = productsMap.get(row.sku);
+        return {
+          ...row,
+          product_name: p?.name ?? row.sku,
+          unit: p?.unit ?? '',
+          branch_name: storesMap.get(row.branch_id)?.name ?? row.branch_id,
+        };
+      })
+      .sort(
+        (a, b) =>
+          String(a.expiry_date ?? '9999-12-31').localeCompare(String(b.expiry_date ?? '9999-12-31')) ||
+          String(a.product_name).localeCompare(String(b.product_name))
+      );
+    return rows.map(mapLot);
+  }
   const rows = await db.all(
     `SELECT lot.*, p.name AS product_name, p.unit, b.name AS branch_name, st.code AS source_receipt_code
      FROM inventory_lots lot
@@ -58,6 +93,28 @@ export const listExpiryLots = async (db, { branchId, sku, status = 'ALL' }) => {
 };
 
 export const findExpiryLot = async (db, lotId) => {
+  if (isSeparatedSoaDb(db, 'StoreCatalogDB') || isSeparatedSoaDb(db, 'StoreIdentityDB')) {
+    const [rawRow, productsMap, storesMap] = await Promise.all([
+      db.get(
+        `SELECT lot.*, st.code AS source_receipt_code
+         FROM inventory_lots lot
+         LEFT JOIN stock_transfers st ON st.id = lot.source_transfer_id
+         WHERE lot.id = ?`,
+        lotId
+      ),
+      fetchInternalProductsMap(),
+      fetchInternalStoresMap(),
+    ]);
+    if (!rawRow) return null;
+    const p = productsMap.get(rawRow.sku);
+    const row = {
+      ...rawRow,
+      product_name: p?.name ?? rawRow.sku,
+      unit: p?.unit ?? '',
+      branch_name: storesMap.get(rawRow.branch_id)?.name ?? rawRow.branch_id,
+    };
+    return { ...mapLot(row), expiryDate: row.expiry_date ? dateOnly(row.expiry_date) : null };
+  }
   const row = await db.get(
     `SELECT lot.*, p.name AS product_name, p.unit, b.name AS branch_name, st.code AS source_receipt_code
      FROM inventory_lots lot
@@ -74,14 +131,14 @@ export const addInventoryLot = (db, { id = newId('lot'), branchId, sku, sourceTr
   db.run(
     `INSERT INTO inventory_lots (id, branch_id, sku, source_transfer_id, received_quantity,
        remaining_quantity, expiry_date, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, SYSDATETIME())`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, SYSUTCDATETIME())`,
     id, branchId, sku, sourceTransferId ?? null, quantity, quantity, expiryDate ?? null
   );
 
 export const decrementInventoryLot = (db, lotId, quantity) =>
   db.run(
     `UPDATE inventory_lots SET remaining_quantity = remaining_quantity - ?
-     WHERE id = ? AND remaining_quantity >= ? AND expiry_date < CAST(GETDATE() AS date)`,
+     WHERE id = ? AND remaining_quantity >= ? AND expiry_date < CAST(SYSUTCDATETIME() AS date)`,
     quantity, lotId, quantity
   );
 
@@ -95,7 +152,7 @@ export const consumeInventoryLot = (db, lotId, quantity) =>
 
 export const isExpiryDatePastToday = async (db, expiryDate) => {
   const row = await db.get(
-    'SELECT CASE WHEN ? < CAST(GETDATE() AS date) THEN 1 ELSE 0 END AS is_expired',
+    'SELECT CASE WHEN ? < CAST(SYSUTCDATETIME() AS date) THEN 1 ELSE 0 END AS is_expired',
     expiryDate
   );
   return !!row?.is_expired;
@@ -198,7 +255,7 @@ export const insertExpiredDisposal = (db, disposal) =>
     `INSERT INTO expired_disposals
        (id, code, branch_id, lot_id, sku, product_name, quantity, unit, expiry_date,
         reason, note, created_by_user_id, created_by_name, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, N'EXPIRED', ?, ?, ?, SYSDATETIME())`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, N'EXPIRED', ?, ?, ?, SYSUTCDATETIME())`,
     disposal.id, disposal.code, disposal.branchId, disposal.lotId, disposal.sku,
     disposal.productName, disposal.quantity, disposal.unit, disposal.expiryDate,
     disposal.note ?? null, disposal.createdByUserId, disposal.createdByName
@@ -222,6 +279,31 @@ const disposalSelect = `
 
 export const listExpiredDisposals = async (db, { branchId, limit = 50, offset = 0 }) => {
   const where = branchId ? 'WHERE d.branch_id = ?' : '';
+  if (isSeparatedSoaDb(db, 'StoreIdentityDB')) {
+    const [rawRows, count, storesMap] = await Promise.all([
+      db.all(
+        `SELECT d.*, COUNT(e.id) AS evidence_count
+         FROM expired_disposals d
+         LEFT JOIN expired_disposal_evidence e ON e.disposal_id = d.id
+         ${where}
+         GROUP BY d.id, d.code, d.branch_id, d.lot_id, d.sku, d.product_name, d.quantity,
+           d.unit, d.expiry_date, d.reason, d.note, d.created_by_user_id, d.created_by_name,
+           d.created_at
+         ORDER BY d.created_at DESC, d.id DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY`,
+        ...(branchId ? [branchId, offset, limit] : [offset, limit])
+      ),
+      db.get(
+        `SELECT COUNT(*) AS total FROM expired_disposals d ${where}`,
+        ...(branchId ? [branchId] : [])
+      ),
+      fetchInternalStoresMap(),
+    ]);
+    const rows = rawRows.map((row) => ({
+      ...row,
+      branch_name: storesMap.get(row.branch_id)?.name ?? row.branch_id,
+    }));
+    return { items: rows.map(mapDisposal), total: Number(count?.total ?? 0), limit, offset };
+  }
   const rows = await db.all(
     `${disposalSelect} ${where}
      GROUP BY d.id, d.code, d.branch_id, d.lot_id, d.sku, d.product_name, d.quantity,
@@ -238,6 +320,26 @@ export const listExpiredDisposals = async (db, { branchId, limit = 50, offset = 
 };
 
 export const findExpiredDisposal = async (db, disposalId) => {
+  if (isSeparatedSoaDb(db, 'StoreIdentityDB')) {
+    const [rawRow, storesMap] = await Promise.all([
+      db.get(
+        `SELECT d.*, COUNT(e.id) AS evidence_count
+         FROM expired_disposals d
+         LEFT JOIN expired_disposal_evidence e ON e.disposal_id = d.id
+         WHERE d.id = ?
+         GROUP BY d.id, d.code, d.branch_id, d.lot_id, d.sku, d.product_name, d.quantity,
+           d.unit, d.expiry_date, d.reason, d.note, d.created_by_user_id, d.created_by_name,
+           d.created_at`,
+        disposalId
+      ),
+      fetchInternalStoresMap(),
+    ]);
+    if (!rawRow) return null;
+    return mapDisposal({
+      ...rawRow,
+      branch_name: storesMap.get(rawRow.branch_id)?.name ?? rawRow.branch_id,
+    });
+  }
   const row = await db.get(
     `${disposalSelect} WHERE d.id = ?
      GROUP BY d.id, d.code, d.branch_id, d.lot_id, d.sku, d.product_name, d.quantity,

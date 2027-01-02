@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { AppLayout } from '../../components/AppLayout';
 import { ApiClientError } from '../../services/apiClient';
 import { useAuth } from '../../context/AuthContext';
 import { listStores, type Store } from '../admin/storesApi';
@@ -50,7 +50,7 @@ const isLocked = (audit: Audit | null): boolean =>
   !!audit && (audit.status === 'CLOSED' || audit.status === 'CANCELLED');
 
 export const AuditsPage: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
 
   const [stores, setStores] = useState<Store[]>([]);
@@ -271,66 +271,26 @@ export const AuditsPage: React.FC = () => {
     audit.branchName ?? audit.branchId ?? '—';
 
   return (
-    <div className="admin-shell">
-      <div className="admin-container">
-        <div className="admin-topbar">
-          <div>
-            <h1>Kiểm kê kho</h1>
-            <p>Tạo phiếu kiểm kê, nhập số đếm thực tế và chốt để điều chỉnh tồn kho.</p>
-          </div>
-          <nav className="admin-nav">
-            <Link className="admin-link" to="/admin/stores">
-              Chi nhánh
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/products">
-              Sản phẩm
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/categories">
-              Danh mục
-            </Link>
-            <Link className="admin-link" to="/admin/reports">
-              Báo cáo
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/transfers">
-              Chuyển kho
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/alerts">
-              Cảnh báo tồn
-            </Link>
-            <Link className="admin-link" to="/admin/invoice-logs">
-              Log hoá đơn
-            </Link>
-            <Link className="admin-link" to="/admin/users">
-              Người dùng
-            </Link>
-            <Link className="admin-link" to="/notifications">
-              Thông báo
-            </Link>
-            <Link className="admin-link" to="/pos">
-              ← Về quầy bán hàng
-            </Link>
-            <button type="button" className="admin-link" onClick={() => void logout()}>
-              Đăng xuất
-            </button>
-          </nav>
+    <AppLayout
+      title="Kiểm kê kho"
+      subtitle="Tạo phiếu kiểm kê, nhập số đếm thực tế và chốt để điều chỉnh tồn kho."
+      actions={
+        <button
+          className="admin-btn primary"
+          type="button"
+          onClick={() => (showCreate ? setShowCreate(false) : openCreate())}
+        >
+          {showCreate ? 'Đóng form' : '+ Tạo phiếu kiểm kê'}
+        </button>
+      }
+    >
+      {notice && <div className="admin-banner success">{notice}</div>}
+      {error && <div className="admin-banner error">{error}</div>}
+
+      <div className="admin-card">
+        <div className="admin-card-head">
+          <h2>Danh sách phiếu kiểm kê ({audits.length})</h2>
         </div>
-
-        {notice && <div className="admin-banner success">{notice}</div>}
-        {error && <div className="admin-banner error">{error}</div>}
-
-        <div className="admin-card">
-          <div className="admin-topbar" style={{ marginBottom: 12 }}>
-            <h2>Danh sách phiếu kiểm kê</h2>
-            <div className="admin-actions">
-              <button
-                className="admin-btn primary"
-                type="button"
-                onClick={() => (showCreate ? setShowCreate(false) : openCreate())}
-              >
-                {showCreate ? 'Đóng form' : '+ Tạo phiếu kiểm kê'}
-              </button>
-            </div>
-          </div>
 
           <div className="inventory-filters">
             <select
@@ -396,10 +356,12 @@ export const AuditsPage: React.FC = () => {
                         <span
                           className={
                             audit.status === 'DRAFT'
-                              ? 'admin-badge'
+                              ? 'admin-badge warning'
                               : audit.status === 'COUNTED'
-                                ? 'admin-badge'
-                                : 'admin-badge inactive'
+                                ? 'admin-badge info'
+                                : audit.status === 'CLOSED'
+                                  ? 'admin-badge'
+                                  : 'admin-badge danger'
                           }
                         >
                           {STATUS_LABELS[audit.status] ?? audit.status}
@@ -577,10 +539,10 @@ export const AuditsPage: React.FC = () => {
 
         {activeAudit && (
           <div className="admin-card">
-            <div className="admin-topbar" style={{ marginBottom: 12 }}>
+            <div className="admin-card-head">
               <div>
                 <h2>Phiếu kiểm kê {activeAudit.id}</h2>
-                <p style={{ fontSize: 13, color: 'var(--muted)' }}>
+                <p className="admin-muted" style={{ margin: '4px 0 0' }}>
                   Chi nhánh: {warehouseLabel(activeAudit)} · Trạng thái:{' '}
                   {STATUS_LABELS[activeAudit.status] ?? activeAudit.status} · Tạo bởi{' '}
                   {activeAudit.createdByName} lúc {formatDateTime(activeAudit.createdAt)}
@@ -640,7 +602,12 @@ export const AuditsPage: React.FC = () => {
                                     [item.sku]: e.target.value,
                                   }))
                                 }
-                                style={{ width: 90 }}
+                                style={{
+                                  width: 90,
+                                  padding: '6px 8px',
+                                  borderRadius: 6,
+                                  border: '1px solid var(--border-strong)',
+                                }}
                                 disabled={processing}
                                 aria-label={`Số đếm thực tế ${item.sku}`}
                               />
@@ -653,13 +620,12 @@ export const AuditsPage: React.FC = () => {
                               '—'
                             ) : (
                               <span
-                                className="admin-badge"
-                                style={
+                                className={
                                   diff === 0
-                                    ? undefined
+                                    ? 'admin-badge inactive'
                                     : diff > 0
-                                      ? { background: '#166534', color: '#dcfce7' }
-                                      : { background: '#991b1b', color: '#fee2e2' }
+                                      ? 'admin-badge'
+                                      : 'admin-badge danger'
                                 }
                               >
                                 {diff > 0 ? `+${diff}` : diff}
@@ -710,8 +676,7 @@ export const AuditsPage: React.FC = () => {
               </div>
             )}
           </div>
-        )}
-      </div>
-    </div>
+      )}
+    </AppLayout>
   );
 };

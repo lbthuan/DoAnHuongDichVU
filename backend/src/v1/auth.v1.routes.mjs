@@ -4,7 +4,7 @@
  */
 import crypto from 'node:crypto';
 import { readJsonBody } from '../http/respond.mjs';
-import { signToken, verifyToken } from '../middleware/auth.mjs';
+import { authenticate, signToken, verifyToken } from '../middleware/auth.mjs';
 import { verifyPassword, hashPassword } from '../utils/password.mjs';
 import { AppError, badRequest, unauthorized } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
@@ -300,6 +300,19 @@ export const registerAuthV1Routes = (router) => {
       const payload = verifyToken(refreshToken);
       if (!payload?.sub) throw unauthorized('Refresh token không hợp lệ hoặc đã hết hạn.');
 
+      if (payload.sessionId) {
+        const session = await db
+          .get(
+            'SELECT logout_at FROM user_sessions WHERE id = ? AND user_id = ?',
+            payload.sessionId,
+            payload.sub
+          )
+          .catch(() => null);
+        if (session?.logout_at) {
+          throw unauthorized('Phiên đăng nhập đã được đăng xuất.');
+        }
+      }
+
       const account = await findAccountByUserId(db, payload.sub);
       if (!account) throw unauthorized('Tài khoản không tồn tại.');
       const staff = account.staff_id ? await findStaffRow(db, account.staff_id) : null;
@@ -357,49 +370,23 @@ export const registerAuthV1Routes = (router) => {
     { permission: null }
   );
 
-  // 6. GET /api/v1/auth/profile — hồ sơ cá nhân (dùng lại auth.service)
+  // INTERNAL: GET /internal/auth/verify — các microservice khác ủy quyền xác thực token & quyền
   router.get(
-    '/api/v1/auth/profile',
-    ({ db, auth }) => authService.profile(db, auth),
-    { permission: null }
-  );
-
-  // 7. PATCH /api/v1/auth/profile — cập nhật hồ sơ cá nhân
-  router.patch(
-    '/api/v1/auth/profile',
-    async ({ db, auth, req }) =>
-      authService.updateProfile(db, auth, await readJsonBody(req)),
-    { permission: null }
-  );
-
-  // 8. POST /api/v1/auth/change-password/code — gửi mã xác minh đổi mật khẩu
-  router.post(
-    '/api/v1/auth/change-password/code',
-    async ({ db, auth, req }) =>
-      authService.requestPasswordChangeCode(db, auth, await readJsonBody(req)),
-    { permission: null }
-  );
-
-  // 9. POST /api/v1/auth/change-password — đổi mật khẩu bằng mã xác minh
-  router.post(
-    '/api/v1/auth/change-password',
-    async ({ db, auth, req }) =>
-      authService.changePassword(db, auth, await readJsonBody(req)),
-    { permission: null }
-  );
-
-  // 10. POST /api/v1/auth/forgot-password/code — gửi mã đặt lại mật khẩu (public)
-  router.post(
-    '/api/v1/auth/forgot-password/code',
-    async ({ db, req }) =>
-      authService.requestForgotPasswordCode(db, await readJsonBody(req)),
-    { public: true }
-  );
-
-  // 11. POST /api/v1/auth/forgot-password — đặt lại mật khẩu bằng mã (public)
-  router.post(
-    '/api/v1/auth/forgot-password',
-    async ({ db, req }) => authService.resetForgotPassword(db, await readJsonBody(req)),
-    { public: true }
+    '/internal/auth/verify',
+    async ({ db, req }) => {
+      const auth = await authenticate(db, req);
+      const permissions = {};
+      if (auth.staffId) {
+        const rows = await db.all(
+          'SELECT permission, enabled FROM staff_permissions WHERE staff_id = ?',
+          auth.staffId
+        );
+        for (const row of rows) {
+          permissions[row.permission] = !!row.enabled;
+        }
+      }
+      return { data: { ...auth, permissions } };
+    },
+    { internal: true }
   );
 };

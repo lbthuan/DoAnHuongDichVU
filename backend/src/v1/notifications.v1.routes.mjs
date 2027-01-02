@@ -10,6 +10,10 @@
  */
 import { readJsonBody } from '../http/respond.mjs';
 import * as notificationsService from '../services/notifications.service.mjs';
+import {
+  notifyBranchMembers,
+  notifyBranchMembersAndAdmins,
+} from '../repositories/notifications.repository.mjs';
 
 const NOTIFICATIONS = { permission: null };
 
@@ -37,5 +41,22 @@ export const registerNotificationsV1Routes = (router) => {
     '/api/v1/notifications/:id/read',
     ({ db, auth, params }) => notificationsService.markRead(db, auth, params.id),
     NOTIFICATIONS
+  );
+
+  // INTERNAL: POST /internal/notifications/dispatch — nhận sự kiện thông báo từ service khác
+  router.post(
+    '/internal/notifications/dispatch',
+    async ({ db, req }) => {
+      const body = await readJsonBody(req);
+      const notification = body?.notification ?? {};
+      let count = 0;
+      if (body?.mode === 'branchMembersAndAdmins' && body?.branchId) {
+        count = await notifyBranchMembersAndAdmins(db, body.branchId, notification);
+      } else if (Array.isArray(body?.branchIds) && body.branchIds.length > 0) {
+        count = await notifyBranchMembers(db, body.branchIds, notification);
+      }
+      return { data: { count } };
+    },
+    { internal: true }
   );
 };

@@ -126,7 +126,7 @@ const createMemoryDb = () => {
       if (sql.startsWith('UPDATE products SET name = ?')) {
         const hasImage = sql.includes('image_mime_type = ?');
         const [name, category, categoryId, unit, barcode, capacityWeight, appearanceDescription, minThreshold] = params;
-        const sku = params[params.length - 1];
+        const sku = params[hasImage ? 10 : 8];
         const row = findSku(sku);
         if (!row) return { changes: 0 };
         Object.assign(row, {
@@ -194,6 +194,110 @@ test('M6: tạo sản phẩm hợp lệ, mặc định ACTIVE, chuẩn hoá kho�
   assert.equal(created.data.sellingPrice, 15000);
   assert.equal(created.data.minThreshold, 15);
   assert.equal(db.rows.length, 2);
+});
+
+test('M6: POST /api/v1/products nhận alias sellingPrice, imageUrl (data URL), status', async () => {
+  const db = createMemoryDb();
+  const imageBase64 = Buffer.from('fake-jpeg').toString('base64');
+  const created = await createProductV1(db, ADMIN, {
+    sku: 'SP-ALIAS',
+    name: 'Trà chanh',
+    category: 'Đồ uống',
+    unit: 'ly',
+    sellingPrice: 22000,
+    status: 'INACTIVE',
+    imageUrl: `data:image/jpeg;base64,${imageBase64}`,
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.price, 22000);
+  assert.equal(created.data.sellingPrice, 22000);
+  assert.equal(created.data.status, 'INACTIVE');
+  const row = db.rows.find((item) => item.sku === 'SP-ALIAS');
+  assert.equal(row.price, 22000);
+  assert.equal(row.status, 'INACTIVE');
+  assert.equal(row.image_mime_type, 'image/jpeg');
+  assert.equal(row.image_base64, imageBase64);
+});
+
+test('M6: POST /api/v1/products alias sai — status/imageUrl lỗi 400, sellingPrice không ưu tiên hơn price', async () => {
+  const db = createMemoryDb();
+  await assert.rejects(
+    () =>
+      createProductV1(db, ADMIN, {
+        sku: 'SP-BAD-ALIAS',
+        name: 'Nước ngọt',
+        category: 'Đồ uống',
+        unit: 'lon',
+        sellingPrice: 10000,
+        status: 'DELETED',
+      }),
+    (err) => err instanceof AppError && err.status === 400 && !!err.fields?.status
+  );
+  await assert.rejects(
+    () =>
+      createProductV1(db, ADMIN, {
+        sku: 'SP-BAD-IMAGE',
+        name: 'Nước ngọt',
+        category: 'Đồ uống',
+        unit: 'lon',
+        sellingPrice: 10000,
+        imageUrl: 'data:image/gif;base64,AAAA',
+      }),
+    (err) => err instanceof AppError && err.status === 400 && !!err.fields?.imageUrl
+  );
+
+  const created = await createProductV1(db, ADMIN, {
+    sku: 'SP-BOTH-PRICE',
+    name: 'Nước ngọt',
+    category: 'Đồ uống',
+    unit: 'lon',
+    price: 12000,
+    sellingPrice: 15000,
+  });
+  assert.equal(created.data.price, 12000);
+  assert.equal(created.data.status, 'ACTIVE');
+});
+
+test('M8/PUT: nhận alias sellingPrice, status, imageUrl (data URL) khi sửa sản phẩm', async () => {
+  const db = createMemoryDb();
+  const imageBase64 = Buffer.from('fake-png').toString('base64');
+  const updated = await updateProductV1(db, ADMIN, 'SP-001', {
+    name: 'Nước suối Aquafina 500ml',
+    category: 'Đồ uống',
+    unit: 'chai',
+    sellingPrice: 9500,
+    status: 'INACTIVE',
+    imageUrl: `data:image/png;base64,${imageBase64}`,
+  });
+  assert.equal(updated.data.price, 9500);
+  assert.equal(updated.data.sellingPrice, 9500);
+  assert.equal(updated.data.status, 'INACTIVE');
+  const row = db.rows.find((item) => item.sku === 'SP-001');
+  assert.equal(row.price, 9500);
+  assert.equal(row.status, 'INACTIVE');
+  assert.equal(row.image_mime_type, 'image/png');
+  assert.equal(row.image_base64, imageBase64);
+
+  // URL ảnh thường được chấp nhận, không báo lỗi và giữ ảnh hiện có.
+  const again = await updateProductV1(db, ADMIN, 'SP-001', {
+    name: 'Nước suối Aquafina 500ml',
+    category: 'Đồ uống',
+    unit: 'chai',
+    imageUrl: '/api/products/SP-001/image',
+  });
+  assert.equal(again.data.status, 'INACTIVE');
+  assert.equal(row.image_base64, imageBase64);
+
+  await assert.rejects(
+    () =>
+      updateProductV1(db, ADMIN, 'SP-001', {
+        name: 'Nước suối Aquafina 500ml',
+        category: 'Đồ uống',
+        unit: 'chai',
+        status: 'DELETED',
+      }),
+    (err) => err instanceof AppError && err.status === 400 && !!err.fields?.status
+  );
 });
 
 test('M6: tạo sản phẩm thiếu/sai trường bị 400 kèm fields', async () => {

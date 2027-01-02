@@ -29,9 +29,8 @@ const poolConfig = {
   user: config.sql.user || undefined,
   password: config.sql.password || undefined,
   options: {
-    // Schema timestamps use SQL Server local time (SYSDATETIME). Keep mssql Date
-    // decoding/encoding in that same local timezone.
-    useUTC: false,
+    // Chuẩn hóa thời gian UTC (NFR-12): mọi cột thời gian trong DB lưu theo SYSUTCDATETIME().
+    useUTC: true,
     encrypt: config.sql.encrypt,
     trustServerCertificate: config.sql.trustServerCertificate,
     enableArithAbort: true,
@@ -60,7 +59,7 @@ export const getPool = () => {
  *   db.get(sql, ...params)  → dòng đầu hoặc null
  *   db.run(sql, ...params)  → { changes }
  */
-export const createClient = (requestFactory) => {
+export const createClient = (requestFactory, databaseName = undefined) => {
   // Không dùng `this` trong các hàm dưới đây: repository hay truyền `db` đi tiếp
   // (vd: notify(db, ...)), nếu tách hàm ra khỏi object thì `this` sẽ mất và gây
   // lỗi "db.all is not a function".
@@ -85,7 +84,7 @@ export const createClient = (requestFactory) => {
     return { changes: result.rowsAffected?.[0] ?? 0 };
   };
 
-  return { query, all, get, run };
+  return databaseName ? { query, all, get, run, databaseName } : { query, all, get, run };
 };
 
 let database = null;
@@ -93,7 +92,7 @@ let database = null;
 /** Client dùng chung cho toàn tiến trình (lazy — pool chỉ mở khi có query đầu). */
 export const getDatabase = () => {
   if (!database) {
-    database = createClient(async () => (await getPool()).request());
+    database = createClient(async () => (await getPool()).request(), config.sql.database);
   }
   return database;
 };
@@ -107,7 +106,9 @@ export const withTransaction = async (work) => {
   const transaction = new sql.Transaction(pool);
   await transaction.begin();
   try {
-    const result = await work(createClient(async () => new sql.Request(transaction)));
+    const result = await work(
+      createClient(async () => new sql.Request(transaction), config.sql.database)
+    );
     await transaction.commit();
     return result;
   } catch (error) {

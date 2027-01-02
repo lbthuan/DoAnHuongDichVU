@@ -5,12 +5,18 @@ export interface Store {
   storeId: string;
   name: string;
   address: string;
+  phone?: string | null;
+  lat?: number | null;
+  lng?: number | null;
   isMainBranch: boolean;
 }
 
 export interface StoreInput {
   name: string;
   address: string;
+  phone?: string | null;
+  lat?: number | null;
+  lng?: number | null;
   isMainBranch: boolean;
 }
 

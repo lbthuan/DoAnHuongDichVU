@@ -12,11 +12,15 @@
     "dev": "node scripts/start-all.mjs --watch",
     "test": "node --test",
     "db:init": "node sqlserver/init.mjs",
+    "db:init:soa": "node sqlserver/init-microservices.mjs",
     "db:accounts": "node scripts/staff-accounts.mjs",
-    "db:reset": "node sqlserver/init.mjs --reset"
+    "db:reset": "node sqlserver/init.mjs --reset",
+    "db:reset:soa": "node sqlserver/init-microservices.mjs --reset"
   },
   "dependencies": {
     "amqplib": "^0.10.5",
-    "mssql": "^12.8.3"
+    "bcryptjs": "^3.0.3",
+    "mssql": "^12.8.3",
+    "redis": "^6.4.0"
   }
 }

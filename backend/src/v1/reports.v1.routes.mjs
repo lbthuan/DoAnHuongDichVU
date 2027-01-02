@@ -1,27 +1,45 @@
 /**
- * Report Service v1 — Báo cáo & dashboard (M1–M3, QT-01, FR-RP-01..07).
+ * Report Service v1 — Báo cáo & dashboard chuẩn SOA (FR-RP-04..08, UC-15b, UC-18).
  *
  *   - GET /api/v1/reports/dashboard         (quyền `revenue`; Manager chỉ chi nhánh mình)
  *   - GET /api/v1/reports/revenue           (quyền `revenue`; period day/week/month/year, from, to, storeId)
  *   - GET /api/v1/reports/top-products      (quyền `revenue`; limit=5, from, to, storeId)
  *   - GET /api/v1/reports/stores-comparison (chỉ Admin; from, to)
  *
- * Quyết định (chốt M1): cache kết quả trong bộ nhớ tiến trình (in-memory, TTL 2 phút).
- * Mốc ngày tính theo giờ Việt Nam (UTC+7). Khi tính quá lâu (quá 2000ms) hoặc
- * nguồn dữ liệu lỗi, trả cache cũ kèm `stale: true`; nếu chưa từng có cache thì
- * trả lỗi 503. Service chỉ đọc, không ghi dữ liệu nghiệp vụ (BR-RP-01).
+ * Kiến trúc SOA Read-Only:
+ * - Không truy vấn SQL trực tiếp sang DB của service khác.
+ * - Gọi HTTP nội bộ song song qua `callInternalService` (timeout 2000ms mỗi nguồn).
+ * - Cache riêng theo từng nguồn dữ liệu trên Redis (tự fallback In-Memory Map nếu chưa bật Redis).
+ * - Khi 1 nguồn lỗi hoặc quá 2000ms sau khi hết hạn tươi: chỉ nguồn đó dùng cache cũ + đánh dấu `stale: true`,
+ *   các nguồn còn lại vẫn trả dữ liệu mới. Nếu chưa từng có cache thì trả lỗi 503.
  */
-import { config } from '../config.mjs';
-import { effectiveRevenueBranchId } from '../middleware/auth.mjs';
-import { getProfitMetrics } from '../repositories/dashboard.repository.mjs';
-import { AppError, badRequest } from '../utils/errors.mjs';
+import { effectiveBranchId } from '../middleware/auth.mjs';
+import { badRequest } from '../utils/errors.mjs';
+import { callInternalService } from './httpClient.mjs';
+import {
+  REPORT_CACHE_TTL_MS,
+  REPORT_TIMEOUT_MS,
+  clearMemoryOnlyCache,
+  clearReportCache,
+  closeReportCache,
+  getReportCacheSize,
+  setReportRedisClient,
+  withReportCache,
+} from './reportCache.mjs';
+
+export {
+  REPORT_CACHE_TTL_MS,
+  REPORT_TIMEOUT_MS,
+  clearMemoryOnlyCache,
+  clearReportCache,
+  closeReportCache,
+  getReportCacheSize,
+  setReportRedisClient,
+  withReportCache,
+};
 
 export const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
-export const REPORT_CACHE_TTL_MS = 2 * 60 * 1000;
-export const REPORT_TIMEOUT_MS = 2000;
 const MAX_RANGE_DAYS = 366;
-const MAX_CACHE_ENTRIES = 200;
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -165,7 +183,6 @@ export const resolveRange = (query = {}, now = new Date()) => {
   let previousFrom;
   let previousTo;
   if (period === 'MONTH' || period === 'YEAR') {
-    // Tháng/năm trước: cùng số ngày trước mốc bắt đầu.
     const shiftedFrom = new Date(from.getTime() + VN_OFFSET_MS);
     const year = shiftedFrom.getUTCFullYear();
     const month = shiftedFrom.getUTCMonth();
@@ -190,117 +207,21 @@ export const resolveRange = (query = {}, now = new Date()) => {
 };
 
 /* ------------------------------------------------------------------ */
-/*  Cache in-memory + timeout                                          */
+/*  Phân quyền chi nhánh (không query DB)                              */
 /* ------------------------------------------------------------------ */
 
-const reportCache = new Map();
-
-export const clearReportCache = () => reportCache.clear();
-
-export const getReportCacheSize = () => reportCache.size;
-
-const timeoutError = () =>
-  new AppError(503, 'REPORT_TIMEOUT', 'Máy chủ tính báo cáo quá lâu. Vui lòng thử lại sau.');
-
-const withTimeout = (promise, timeoutMs) =>
-  new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(timeoutError()), timeoutMs);
-    if (typeof timer.unref === 'function') timer.unref();
-    Promise.resolve(promise).then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      }
-    );
-  });
-
-const storeCache = (key, value, expiresAt) => {
-  if (reportCache.has(key)) reportCache.delete(key);
-  reportCache.set(key, { value, expiresAt });
-  while (reportCache.size > MAX_CACHE_ENTRIES) {
-    const oldestKey = reportCache.keys().next().value;
-    reportCache.delete(oldestKey);
-  }
-};
-
-/**
- * Cache-aside cho báo cáo: dùng cache còn hạn; hết hạn thì tính lại có timeout.
- * Lỗi nguồn / quá thời gian mà có cache cũ → trả cache cũ kèm stale=true.
- */
-export const withReportCache = async (
-  key,
-  compute,
-  { ttlMs = REPORT_CACHE_TTL_MS, timeoutMs = REPORT_TIMEOUT_MS, now = () => Date.now() } = {}
-) => {
-  const nowMs = now();
-  const entry = reportCache.get(key);
-  if (entry && entry.expiresAt > nowMs) {
-    return { value: entry.value, stale: false };
-  }
-
-  try {
-    const value = await withTimeout(compute(), timeoutMs);
-    storeCache(key, value, now() + ttlMs);
-    return { value, stale: false };
-  } catch (error) {
-    if (entry) {
-      return { value: entry.value, stale: true };
-    }
-    if (error instanceof AppError) throw error;
-    if (error?.code === 'REPORT_TIMEOUT') throw error;
-    // Lỗi nguồn khác khi chưa có cache: trả lỗi rõ ràng thay vì rò chi tiết SQL.
-    console.error('[reports] Lỗi tính báo cáo:', error);
-    throw new AppError(503, 'REPORT_SOURCE_ERROR', 'Không thể tính báo cáo lúc này. Vui lòng thử lại sau.');
-  }
-};
-
-/* ------------------------------------------------------------------ */
-/*  Phân quyền chi nhánh                                              */
-/* ------------------------------------------------------------------ */
-
-const resolveBranchId = async (db, auth, query) => {
+const resolveBranchId = (auth, query) => {
   const requested = asText(query.storeId) || asText(query.branchId);
-  return effectiveRevenueBranchId(db, auth, requested || undefined);
+  return effectiveBranchId(auth, requested || undefined);
 };
 
 /* ------------------------------------------------------------------ */
-/*  Các báo cáo                                                        */
+/*  Gọi HTTP nội bộ theo từng nguồn (bọc cache + timeout 2000ms)       */
 /* ------------------------------------------------------------------ */
 
 const percentChange = (current, previous) => {
   if (previous === 0) return current > 0 ? 100 : 0;
   return Number((((current - previous) / previous) * 100).toFixed(1));
-};
-
-const aggregateOrders = (rows, range) => {
-  let revenue = 0;
-  let previousRevenue = 0;
-  let orderCount = 0;
-  let previousOrderCount = 0;
-
-  const currentFrom = range.fromDate.getTime();
-  const currentTo = range.toDate.getTime();
-  const prevFrom = range.previousFromDate.getTime();
-  const prevTo = range.previousToDate.getTime();
-
-  for (const row of rows) {
-    const createdAt = new Date(row.created_at).getTime();
-    const status = String(row.status ?? '').toUpperCase();
-    const amount = Number(row.total_amount ?? 0);
-    if (createdAt >= currentFrom && createdAt < currentTo) {
-      if (status === 'COMPLETED') revenue += amount;
-      if (status !== 'CANCELLED') orderCount += 1;
-    } else if (createdAt >= prevFrom && createdAt < prevTo) {
-      if (status === 'COMPLETED') previousRevenue += amount;
-      if (status !== 'CANCELLED') previousOrderCount += 1;
-    }
-  }
-
-  return { revenue, previousRevenue, orderCount, previousOrderCount };
 };
 
 const baseRangePayload = (range, branchId) => ({
@@ -309,63 +230,6 @@ const baseRangePayload = (range, branchId) => ({
   to: range.to,
   storeId: branchId ?? null,
 });
-
-export const getDashboardReport = async (db, auth, query = {}, now = new Date()) => {
-  const range = resolveRange(query, now);
-  const branchId = await resolveBranchId(db, auth, query);
-  const key = `dashboard:${branchId ?? 'ALL'}:${range.fromDate.getTime()}:${range.toDate.getTime()}`;
-
-  const { value, stale } = await withReportCache(key, async () => {
-    const orderFilter = branchId ? ' AND branch_id = ?' : '';
-    const orderParams = branchId ? [branchId] : [];
-
-    const orderRows = await db.all(
-      `SELECT created_at, status, total_amount FROM orders
-       WHERE created_at >= ? AND created_at < ?${orderFilter}`,
-      range.previousFromDate,
-      range.toDate,
-      ...orderParams
-    );
-    const totals = aggregateOrders(orderRows, range);
-
-    const lowStock = await db.get(
-      `SELECT COUNT(*) AS total
-       FROM inventory i
-       JOIN products p ON p.sku = i.sku
-       WHERE i.quantity <= p.min_threshold${branchId ? ' AND i.branch_id = ?' : ''}`,
-      ...orderParams
-    );
-
-    const activeStaff = await db.get(
-      `SELECT COUNT(*) AS total
-       FROM staff
-       WHERE deleted_at IS NULL
-         AND status = N'ACTIVE'
-         AND last_active_at >= ?${branchId ? ' AND branch_id = ?' : ''}`,
-      new Date(now.getTime() - config.activeWindowMs),
-      ...orderParams
-    );
-
-    const profit = await getProfitMetrics(db, range.fromDate, range.toDate, branchId);
-
-    return {
-      range: baseRangePayload(range, branchId),
-      revenue: totals.revenue,
-      previousRevenue: totals.previousRevenue,
-      revenueChangePercent: percentChange(totals.revenue, totals.previousRevenue),
-      orderCount: totals.orderCount,
-      previousOrderCount: totals.previousOrderCount,
-      averageOrderValue:
-        totals.orderCount > 0 ? Math.round(totals.revenue / totals.orderCount) : 0,
-      lowStockItemCount: Number(lowStock?.total ?? 0),
-      activeStaffCount: Number(activeStaff?.total ?? 0),
-      profitAmount: profit.profitAmount,
-      profitIsEstimated: profit.profitIsEstimated,
-    };
-  });
-
-  return { data: value, stale };
-};
 
 const buildBuckets = (range) => {
   const buckets = [];
@@ -390,10 +254,9 @@ const buildBuckets = (range) => {
   const startKey = vnDateKey(range.fromDate);
   const endKey = vnDateKey(new Date(range.toDate.getTime() - 1));
   const [sy, sm, sd] = startKey.split('-').map(Number);
+  const [ey, em, ed] = endKey.split('-').map(Number);
   let cursor = Date.UTC(sy, sm - 1, sd);
-  const endUtc = Date.UTC(
-    ...endKey.split('-').map((n, i) => (i === 1 ? Number(n) - 1 : Number(n)))
-  );
+  const endUtc = Date.UTC(ey, em - 1, ed);
   while (cursor <= endUtc) {
     const date = new Date(cursor);
     const key = `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
@@ -403,49 +266,195 @@ const buildBuckets = (range) => {
   return buckets;
 };
 
-export const getRevenueReport = async (db, auth, query = {}, now = new Date()) => {
-  const range = resolveRange(query, now);
-  const branchId = await resolveBranchId(db, auth, query);
-  const key = `revenue:${branchId ?? 'ALL'}:${range.fromDate.getTime()}:${range.toDate.getTime()}:${range.granularity}`;
-
-  const { value, stale } = await withReportCache(key, async () => {
-    const rows = await db.all(
-      `SELECT created_at, total_amount FROM orders
-       WHERE created_at >= ? AND created_at < ?
-         AND status = 'COMPLETED'${branchId ? ' AND branch_id = ?' : ''}`,
-      range.fromDate,
-      range.toDate,
-      ...(branchId ? [branchId] : [])
-    );
-
-    const buckets = buildBuckets(range);
-    const totalsByKey = new Map(buckets.map((bucket) => [bucket.key, 0]));
-    for (const row of rows) {
-      const createdAt = new Date(row.created_at);
-      const bucketKey =
-        range.granularity === 'month' ? vnMonthKey(createdAt) : vnDateKey(createdAt);
-      if (totalsByKey.has(bucketKey)) {
-        totalsByKey.set(bucketKey, totalsByKey.get(bucketKey) + Number(row.total_amount ?? 0));
-      }
-    }
-
-    const totalRevenue = rows.reduce((sum, row) => sum + Number(row.total_amount ?? 0), 0);
-    return {
-      range: baseRangePayload(range, branchId),
-      granularity: range.granularity,
-      totalRevenue,
-      points: buckets.map((bucket) => ({
-        key: bucket.key,
-        label: bucket.label,
-        revenue: totalsByKey.get(bucket.key) ?? 0,
-      })),
-    };
-  });
-
-  return { data: value, stale };
+const extractCount = (data) => {
+  if (typeof data === 'number' && Number.isFinite(data)) return data;
+  return Number(data?.count ?? data?.total ?? 0);
 };
 
-export const getTopProductsReport = async (db, auth, query = {}, now = new Date()) => {
+const normalizeList = (data) => {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.items)) return data.items;
+  return [];
+};
+
+const traceIdFromReq = (req) => asText(req?.headers?.['x-trace-id']);
+
+const fetchOrdersSummary = ({ range, branchId, limit = 5, traceId = '', nowFn }) => {
+  const key = `orders:summary:${branchId ?? 'ALL'}:${range.fromDate.getTime()}:${range.toDate.getTime()}:${range.previousFromDate.getTime()}:${range.previousToDate.getTime()}:${range.granularity}:${limit}`;
+  const qs = new URLSearchParams({
+    from: range.fromDate.toISOString(),
+    to: range.toDate.toISOString(),
+    previousFrom: range.previousFromDate.toISOString(),
+    previousTo: range.previousToDate.toISOString(),
+    granularity: range.granularity,
+    limit: String(limit),
+  });
+  if (branchId) qs.set('storeId', branchId);
+
+  return withReportCache(
+    key,
+    () =>
+      callInternalService({
+        service: 'order',
+        method: 'GET',
+        path: `/internal/orders/summary?${qs.toString()}`,
+        caller: 'report-service',
+        traceId,
+        timeoutMs: REPORT_TIMEOUT_MS,
+      }),
+    { timeoutMs: REPORT_TIMEOUT_MS, now: nowFn }
+  );
+};
+
+const fetchOnDutyStaffCount = ({ branchId, traceId = '', nowFn }) => {
+  const key = `identity:on-duty:${branchId ?? 'ALL'}`;
+  const qs = branchId ? `?storeId=${encodeURIComponent(branchId)}` : '';
+
+  return withReportCache(
+    key,
+    async () => {
+      const data = await callInternalService({
+        service: 'identity',
+        method: 'GET',
+        path: `/internal/staff/on-duty/count${qs}`,
+        caller: 'report-service',
+        traceId,
+        timeoutMs: REPORT_TIMEOUT_MS,
+      });
+      return { count: extractCount(data) };
+    },
+    { timeoutMs: REPORT_TIMEOUT_MS, now: nowFn }
+  );
+};
+
+const fetchInventoryAlertsCount = ({ branchId, traceId = '', nowFn }) => {
+  const key = `inventory:alerts:${branchId ?? 'ALL'}`;
+  const qs = branchId ? `?storeId=${encodeURIComponent(branchId)}` : '';
+
+  return withReportCache(
+    key,
+    async () => {
+      const data = await callInternalService({
+        service: 'inventory',
+        method: 'GET',
+        path: `/internal/inventories/alerts/count${qs}`,
+        caller: 'report-service',
+        traceId,
+        timeoutMs: REPORT_TIMEOUT_MS,
+      });
+      return { count: extractCount(data) };
+    },
+    { timeoutMs: REPORT_TIMEOUT_MS, now: nowFn }
+  );
+};
+
+const fetchProductsBatch = ({ skus, traceId = '', nowFn }) => {
+  const sortedSkus = [...skus].sort();
+  const key = `catalog:products:${sortedSkus.join(',')}`;
+
+  return withReportCache(
+    key,
+    async () => {
+      const data = await callInternalService({
+        service: 'catalog',
+        method: 'POST',
+        path: '/internal/products/batch',
+        body: { productIds: sortedSkus },
+        caller: 'report-service',
+        traceId,
+        timeoutMs: REPORT_TIMEOUT_MS,
+      });
+      return normalizeList(data);
+    },
+    { timeoutMs: REPORT_TIMEOUT_MS, now: nowFn }
+  );
+};
+
+const fetchInternalStores = ({ traceId = '', nowFn }) =>
+  withReportCache(
+    'identity:stores:all',
+    async () => {
+      const data = await callInternalService({
+        service: 'identity',
+        method: 'GET',
+        path: '/internal/stores',
+        caller: 'report-service',
+        traceId,
+        timeoutMs: REPORT_TIMEOUT_MS,
+      });
+      return normalizeList(data);
+    },
+    { timeoutMs: REPORT_TIMEOUT_MS, now: nowFn }
+  );
+
+/* ------------------------------------------------------------------ */
+/*  4 endpoint báo cáo                                                 */
+/* ------------------------------------------------------------------ */
+
+export const getDashboardReport = async (_db, auth, query = {}, now = new Date(), req = null) => {
+  const range = resolveRange(query, now);
+  const branchId = resolveBranchId(auth, query);
+  const traceId = traceIdFromReq(req);
+  const nowFn = () => now.getTime();
+
+  const [ordersRes, alertsRes, staffRes] = await Promise.all([
+    fetchOrdersSummary({ range, branchId, limit: 5, traceId, nowFn }),
+    fetchInventoryAlertsCount({ branchId, traceId, nowFn }),
+    fetchOnDutyStaffCount({ branchId, traceId, nowFn }),
+  ]);
+
+  const summary = ordersRes.value ?? {};
+  const revenue = Number(summary.revenue ?? 0);
+  const previousRevenue = Number(summary.previousRevenue ?? 0);
+  const orderCount = Number(summary.orderCount ?? 0);
+  const previousOrderCount = Number(summary.previousOrderCount ?? 0);
+
+  return {
+    data: {
+      range: baseRangePayload(range, branchId),
+      revenue,
+      previousRevenue,
+      revenueChangePercent: percentChange(revenue, previousRevenue),
+      orderCount,
+      previousOrderCount,
+      averageOrderValue: orderCount > 0 ? Math.round(revenue / orderCount) : 0,
+      lowStockItemCount: Number(alertsRes.value?.count ?? 0),
+      activeStaffCount: Number(staffRes.value?.count ?? 0),
+    },
+    stale: Boolean(ordersRes.stale || alertsRes.stale || staffRes.stale),
+  };
+};
+
+export const getRevenueReport = async (_db, auth, query = {}, now = new Date(), req = null) => {
+  const range = resolveRange(query, now);
+  const branchId = resolveBranchId(auth, query);
+  const traceId = traceIdFromReq(req);
+  const nowFn = () => now.getTime();
+
+  const ordersRes = await fetchOrdersSummary({ range, branchId, limit: 5, traceId, nowFn });
+  const summary = ordersRes.value ?? {};
+  const rawPoints = Array.isArray(summary.points) ? summary.points : [];
+  const points =
+    rawPoints.length > 0
+      ? rawPoints.map((p) => ({
+          key: p.key,
+          label: p.label,
+          revenue: Number(p.revenue ?? 0),
+        }))
+      : buildBuckets(range).map((b) => ({ key: b.key, label: b.label, revenue: 0 }));
+
+  return {
+    data: {
+      range: baseRangePayload(range, branchId),
+      granularity: range.granularity,
+      totalRevenue: Number(summary.revenue ?? 0),
+      points,
+    },
+    stale: Boolean(ordersRes.stale),
+  };
+};
+
+export const getTopProductsReport = async (_db, auth, query = {}, now = new Date(), req = null) => {
   const hasCustom = asText(query.from) !== '' || asText(query.to) !== '';
   const range = hasCustom
     ? resolveRange(query, now)
@@ -456,123 +465,128 @@ export const getTopProductsReport = async (db, auth, query = {}, now = new Date(
     ? Math.min(Math.max(Math.floor(requestedLimit), 1), 50)
     : 5;
 
-  const branchId = await resolveBranchId(db, auth, query);
-  const key = `top:${branchId ?? 'ALL'}:${range.fromDate.getTime()}:${range.toDate.getTime()}:${limit}`;
+  const branchId = resolveBranchId(auth, query);
+  const traceId = traceIdFromReq(req);
+  const nowFn = () => now.getTime();
 
-  const { value, stale } = await withReportCache(key, async () => {
-    const rows = await db.all(
-      `SELECT oi.sku AS sku, oi.name AS name, oi.quantity AS quantity, oi.total AS total
-       FROM order_items oi
-       JOIN orders o ON o.id = oi.order_id
-       WHERE o.status = 'COMPLETED'
-         AND o.created_at >= ? AND o.created_at < ?${branchId ? ' AND o.branch_id = ?' : ''}`,
-      range.fromDate,
-      range.toDate,
-      ...(branchId ? [branchId] : [])
-    );
+  const ordersRes = await fetchOrdersSummary({ range, branchId, limit, traceId, nowFn });
+  const rawItems = Array.isArray(ordersRes.value?.topProducts) ? ordersRes.value.topProducts : [];
+  const skus = [...new Set(rawItems.map((i) => i?.sku).filter(Boolean))];
 
-    const grouped = new Map();
-    for (const row of rows) {
-      const sku = row.sku ?? null;
-      const name = String(row.name ?? '');
-      const groupKey = sku ?? `name:${name}`;
-      const current = grouped.get(groupKey) ?? { sku, name, soldQuantity: 0, totalRevenue: 0 };
-      current.name = name || current.name;
-      current.soldQuantity += Number(row.quantity ?? 0);
-      current.totalRevenue += Number(row.total ?? 0);
-      grouped.set(groupKey, current);
+  let productNameBySku = new Map();
+  let catalogStale = false;
+  if (skus.length > 0) {
+    try {
+      const productsRes = await fetchProductsBatch({ skus, traceId, nowFn });
+      catalogStale = Boolean(productsRes.stale);
+      for (const product of productsRes.value ?? []) {
+        const key = product?.sku ?? product?.productId;
+        if (key && product?.name) {
+          productNameBySku.set(key, String(product.name));
+        }
+      }
+    } catch {
+      // Cold cache khi Catalog Service gặp sự cố: giữ tên sản phẩm từ đơn hàng, đánh dấu stale.
+      catalogStale = true;
     }
+  }
 
-    const items = [...grouped.values()]
-      .sort(
-        (a, b) =>
-          b.soldQuantity - a.soldQuantity ||
-          b.totalRevenue - a.totalRevenue ||
-          a.name.localeCompare(b.name)
-      )
-      .slice(0, limit);
-
+  const items = rawItems.slice(0, limit).map((item) => {
+    const sku = item.sku ?? null;
     return {
+      sku,
+      name: (sku && productNameBySku.get(sku)) || String(item.name ?? ''),
+      soldQuantity: Number(item.soldQuantity ?? 0),
+      totalRevenue: Number(item.totalRevenue ?? 0),
+    };
+  });
+
+  return {
+    data: {
       range: baseRangePayload(range, branchId),
       limit,
       items,
-    };
-  });
-
-  return { data: value, stale };
+    },
+    stale: Boolean(ordersRes.stale || catalogStale),
+  };
 };
 
-export const getStoresComparisonReport = async (db, _auth, query = {}, now = new Date()) => {
+export const getStoresComparisonReport = async (
+  _db,
+  _auth,
+  query = {},
+  now = new Date(),
+  req = null
+) => {
   const range = resolveRange({ ...query, defaultPeriod: 'MONTH' }, now);
-  const key = `comparison:${range.fromDate.getTime()}:${range.toDate.getTime()}`;
+  const traceId = traceIdFromReq(req);
+  const nowFn = () => now.getTime();
 
-  const { value, stale } = await withReportCache(key, async () => {
-    const stores = await db.all(
-      'SELECT id, name, is_main_branch FROM branches ORDER BY is_main_branch DESC, name'
-    );
-    const rows = await db.all(
-      `SELECT branch_id, total_amount FROM orders
-       WHERE status = 'COMPLETED' AND created_at >= ? AND created_at < ?`,
-      range.fromDate,
-      range.toDate
-    );
+  const [ordersRes, storesRes] = await Promise.all([
+    fetchOrdersSummary({ range, branchId: null, limit: 5, traceId, nowFn }),
+    fetchInternalStores({ traceId, nowFn }),
+  ]);
 
-    const revenueByBranch = new Map();
-    for (const row of rows) {
-      const id = row.branch_id;
-      revenueByBranch.set(id, (revenueByBranch.get(id) ?? 0) + Number(row.total_amount ?? 0));
-    }
+  const byStoreRows = Array.isArray(ordersRes.value?.byStore) ? ordersRes.value.byStore : [];
+  const revenueByBranch = new Map();
+  let totalRevenue = 0;
+  for (const row of byStoreRows) {
+    const id = row?.storeId ?? row?.branchId;
+    const rev = Number(row?.revenue ?? 0);
+    if (id) revenueByBranch.set(id, (revenueByBranch.get(id) ?? 0) + rev);
+    totalRevenue += rev;
+  }
 
-    const totalRevenue = rows.reduce((sum, row) => sum + Number(row.total_amount ?? 0), 0);
-    const items = stores
-      .map((store) => {
-        const revenue = revenueByBranch.get(store.id) ?? 0;
-        return {
-          storeId: store.id,
-          name: store.name,
-          isMainBranch: !!store.is_main_branch,
-          revenue,
-          sharePercent: totalRevenue > 0 ? Number(((revenue / totalRevenue) * 100).toFixed(1)) : 0,
-        };
-      })
-      .sort((a, b) => b.revenue - a.revenue || a.name.localeCompare(b.name));
+  const stores = (storesRes.value ?? [])
+    .map((store) => {
+      const storeId = store?.storeId ?? store?.id;
+      const revenue = revenueByBranch.get(storeId) ?? 0;
+      return {
+        storeId,
+        name: String(store?.name ?? storeId ?? ''),
+        isMainBranch: Boolean(store?.isMainBranch ?? store?.is_main_branch),
+        revenue,
+        sharePercent: totalRevenue > 0 ? Number(((revenue / totalRevenue) * 100).toFixed(1)) : 0,
+      };
+    })
+    .sort((a, b) => b.revenue - a.revenue || a.name.localeCompare(b.name));
 
-    return {
+  return {
+    data: {
       range: baseRangePayload(range, null),
       totalRevenue,
-      stores: items,
-    };
-  });
-
-  return { data: value, stale };
+      stores,
+    },
+    stale: Boolean(ordersRes.stale || storesRes.stale),
+  };
 };
 
 /* ------------------------------------------------------------------ */
-/*  Routes                                                              */
+/*  Routes                                                             */
 /* ------------------------------------------------------------------ */
 
 export const registerReportsV1Routes = (router) => {
   router.get(
     '/api/v1/reports/dashboard',
-    ({ db, auth, query }) => getDashboardReport(db, auth, query),
+    ({ db, auth, query, req }) => getDashboardReport(db, auth, query, new Date(), req),
     { permission: 'revenue' }
   );
 
   router.get(
     '/api/v1/reports/revenue',
-    ({ db, auth, query }) => getRevenueReport(db, auth, query),
+    ({ db, auth, query, req }) => getRevenueReport(db, auth, query, new Date(), req),
     { permission: 'revenue' }
   );
 
   router.get(
     '/api/v1/reports/top-products',
-    ({ db, auth, query }) => getTopProductsReport(db, auth, query),
+    ({ db, auth, query, req }) => getTopProductsReport(db, auth, query, new Date(), req),
     { permission: 'revenue' }
   );
 
   router.get(
     '/api/v1/reports/stores-comparison',
-    ({ db, auth, query }) => getStoresComparisonReport(db, auth, query),
+    ({ db, auth, query, req }) => getStoresComparisonReport(db, auth, query, new Date(), req),
     { permission: 'revenue', roles: ['ADMIN'] }
   );
 };

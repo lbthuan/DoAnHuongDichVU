@@ -92,9 +92,25 @@ const assertManagerMayManageMember = (auth, row, branchIds = [row.branch_id]) =>
   }
 };
 
-export const list = async (db, auth, query) => ({
-  data: await listStaff(db, effectiveBranchId(auth, query.branchId)),
-});
+export const list = async (db, auth, query = {}) => {
+  const branchId = effectiveBranchId(auth, query.branchId);
+  const page = query.page !== undefined ? Number.parseInt(query.page, 10) : null;
+  const size = query.size !== undefined ? Number.parseInt(query.size, 10) : null;
+  const result = await listStaff(db, {
+    branchId: branchId || undefined,
+    role: asText(query.role) || undefined,
+    keyword: asText(query.keyword) || undefined,
+    page: Number.isInteger(page) && page > 0 ? page : null,
+    size: Number.isInteger(size) && size > 0 ? size : null,
+  });
+  const meta = { total: result.total };
+  if (result.page && result.size) {
+    meta.page = result.page;
+    meta.size = result.size;
+    meta.totalPages = Math.max(1, Math.ceil(result.total / result.size));
+  }
+  return { data: result.data, meta };
+};
 
 /** Chi tiết một nhân viên: Admin hoặc người thuộc chi nhánh được phân công của nhân viên đó. */
 export const getById = async (db, auth, staffId) => {
@@ -162,7 +178,8 @@ export const create = async (db, auth, body) => {
   }
 
   const roleKey = roleKeyOf(role);
-  const initialPassword = rawPassword || temporaryPassword();
+  const emailConfigured = isEmailConfigured();
+  const initialPassword = rawPassword || (emailConfigured ? temporaryPassword() : generateTemporaryPassword());
   const permissions = normalizePermissions(
     isSystemAdmin(auth) ? body.permissions : null,
     ROLE_PRESETS[roleKey]
@@ -206,6 +223,21 @@ export const create = async (db, auth, body) => {
 
     return member;
   });
+
+  if (!emailConfigured) {
+    // Chưa cấu hình SMTP: tạo tài khoản thành công, trả mật khẩu tạm một lần nếu hệ thống tự sinh.
+    if (rawPassword) {
+      return {
+        data: created,
+        message: `Đã tạo tài khoản ${created.email}. Chưa cấu hình SMTP nên hệ thống không gửi email.`,
+      };
+    }
+    return {
+      data: { ...created, temporaryPassword: initialPassword },
+      message: `Đã tạo tài khoản ${created.email}. Mật khẩu tạm: ${initialPassword} (chỉ hiện một lần).`,
+    };
+  }
+
   try {
     await sendCredentialsEmail({
       name: created.name,
@@ -293,6 +325,16 @@ export const update = async (db, auth, staffId, body) => {
     patch.branchIds = branchIds;
   }
 
+  if ('role' in body) {
+    const requestedRole = asText(body.role);
+    if (!requestedRole) throw badRequest('Vai trò không hợp lệ.', { role: 'Bắt buộc' });
+    const role = staffRoleLabelOf(requestedRole);
+    if (!isSystemAdmin(auth) && roleKeyOf(role) === 'MANAGER') {
+      throw new AppError(403, 'FORBIDDEN', 'Chỉ Admin mới được cấp chức danh Quản lý.');
+    }
+    patch.role = role;
+  }
+
   if (Object.keys(patch).length === 0) {
     return { data: await findStaff(db, staffId), message: 'Không có thay đổi nào.' };
   }
@@ -301,11 +343,22 @@ export const update = async (db, auth, staffId, body) => {
     const { branchIds, ...staffPatch } = patch;
     await updateStaffRow(tx, staffId, staffPatch);
     if (branchIds) await replaceStaffBranchIds(tx, staffId, branchIds);
-    await updateAccountByStaffId(tx, staffId, {
+    const accountPatch = {
       ...(patch.email ? { email: patch.email } : {}),
       ...(patch.name ? { name: patch.name } : {}),
       ...(patch.branchId ? { branchId: patch.branchId } : {}),
-    });
+      ...(patch.role ? { role: accountRoleOf(patch.role) } : {}),
+    };
+    await updateAccountByStaffId(tx, staffId, accountPatch);
+    if (patch.role) {
+      const roleKey = roleKeyOf(patch.role);
+      const perms = { ...ROLE_PRESETS[roleKey] };
+      if (roleKey !== 'MANAGER') {
+        perms.staff = false;
+        perms.pricing = false;
+      }
+      await setPermissions(tx, staffId, perms);
+    }
     return { data: await findStaff(tx, staffId), message: 'Đã cập nhật thông tin nhân viên' };
   });
 };

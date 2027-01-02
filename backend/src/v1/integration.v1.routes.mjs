@@ -7,14 +7,20 @@
  *     trả XML InvoiceResponse hoặc soap:Fault (lỗi)
  *   - GET  /api/v1/integrations/invoices/logs     (Admin)  → lịch sử đồng bộ, lọc + phân trang
  *   - GET  /api/v1/integrations/invoices/logs/:id (Admin)  → chi tiết 1 log kèm XML gửi/nhận
+ *   - POST /internal/integrations/events/order-completed (internal) → nhận sự kiện dự phòng khi chưa bật RabbitMQ
  *
  * Chưa nối nhà cung cấp thật (MISA/Viettel...). `INVOICE_PROVIDER` hiện chỉ có `mock`.
  * Mỗi lần gọi được ghi vào bảng `invoice_sync_logs` để đối soát; gọi lại cùng
  * `idempotencyKey` trả lại đúng `invoiceId` đã cấp.
+ * Khi nhận sự kiện `order.completed` từ RabbitMQ (queue `integration.order.completed`),
+ * service tự đóng gói XML InvoiceRequest, gửi SOAP kèm Retry Exponential Backoff
+ * (1s → 2s → 4s, tối đa 3 lần retry) và cập nhật kết quả vào `invoice_sync_logs`.
  */
 import crypto from 'node:crypto';
+import http from 'node:http';
+import https from 'node:https';
 import { config } from '../config.mjs';
-import { escapeXml, readTextBody } from '../http/respond.mjs';
+import { escapeXml, readJsonBody, readTextBody } from '../http/respond.mjs';
 import { badRequest, notFound, AppError, hasFields } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
 
@@ -125,6 +131,85 @@ export const parseInvoiceRequest = (xml) => {
     orderId,
     totalAmount,
     items: items.map(({ sku, quantity, price }) => ({ sku, quantity, price })),
+  };
+};
+
+/** XML InvoiceRequest theo mẫu đặc tả 5.2 từ sự kiện `order.completed`. */
+export const buildInvoiceRequestXml = (event = {}) => {
+  const idempotencyKey = truncate(
+    asText(event.idempotencyKey) || (asText(event.orderId) ? `order:${asText(event.orderId)}` : ''),
+    64
+  );
+  const orderId = truncate(asText(event.orderId), 40);
+  const totalAmount = Math.trunc(Number(event.totalAmount ?? 0));
+  const rawItems = Array.isArray(event.items) ? event.items : [];
+
+  const itemsXml = rawItems
+    .map((item) => {
+      const sku = asText(item?.sku || item?.productId);
+      const quantity = Math.trunc(Number(item?.quantity ?? 0));
+      const price = Math.trunc(Number(item?.price ?? 0));
+      return (
+        '        <inv:item>\n' +
+        `          <inv:sku>${escapeXml(sku)}</inv:sku>\n` +
+        `          <inv:quantity>${escapeXml(quantity)}</inv:quantity>\n` +
+        `          <inv:price>${escapeXml(price)}</inv:price>\n` +
+        '        </inv:item>'
+      );
+    })
+    .join('\n');
+
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    `<soapenv:Envelope xmlns:soapenv="${SOAP_ENV_NS}" xmlns:inv="${INVOICE_NS}">\n` +
+    '  <soapenv:Header/>\n' +
+    '  <soapenv:Body>\n' +
+    '    <inv:InvoiceRequest>\n' +
+    `      <inv:idempotencyKey>${escapeXml(idempotencyKey)}</inv:idempotencyKey>\n` +
+    `      <inv:orderId>${escapeXml(orderId)}</inv:orderId>\n` +
+    `      <inv:totalAmount>${escapeXml(totalAmount)}</inv:totalAmount>\n` +
+    (itemsXml ? `      <inv:items>\n${itemsXml}\n      </inv:items>\n` : '      <inv:items/>\n') +
+    '    </inv:InvoiceRequest>\n' +
+    '  </soapenv:Body>\n' +
+    '</soapenv:Envelope>'
+  );
+};
+
+/** Đọc XML phản hồi SOAP (InvoiceResponse hoặc soap:Fault). */
+export const parseInvoiceResponseXml = (xml) => {
+  const raw = typeof xml === 'string' ? xml.trim() : '';
+  if (!raw) {
+    return { ok: false, errorMessage: 'Phản hồi SOAP rỗng.' };
+  }
+
+  const [faultBlock] = xmlBlocks(raw, 'Fault');
+  if (faultBlock !== undefined) {
+    const faultCode = pickXmlTag(faultBlock, 'faultcode') || 'soapenv:Server';
+    const faultString = pickXmlTag(faultBlock, 'faultstring') || 'SOAP Fault không xác định.';
+    return { ok: false, faultCode, faultString, errorMessage: `${faultCode}: ${faultString}` };
+  }
+
+  const [responseBlock] = xmlBlocks(raw, 'InvoiceResponse');
+  if (!responseBlock) {
+    return {
+      ok: false,
+      errorMessage: 'Phản hồi SOAP không hợp lệ (thiếu InvoiceResponse hoặc invoiceId).',
+    };
+  }
+
+  const invoiceId = pickXmlTag(responseBlock, 'invoiceId');
+  if (!invoiceId) {
+    return {
+      ok: false,
+      errorMessage: 'Phản hồi SOAP không hợp lệ (thiếu InvoiceResponse hoặc invoiceId).',
+    };
+  }
+
+  return {
+    ok: true,
+    invoiceId,
+    taxCode: pickXmlTag(responseBlock, 'taxCode') || config.invoiceMockTaxCode,
+    status: pickXmlTag(responseBlock, 'status') || 'SYNCED',
   };
 };
 
@@ -255,6 +340,26 @@ const insertLog = (db, entry) =>
     entry.retryCount
   );
 
+const updateLog = (db, id, entry) =>
+  db.run(
+    `UPDATE invoice_sync_logs
+     SET trace_id = ?, status = ?, invoice_id = ?, tax_code = ?,
+         total_amount = ?, item_count = ?, request_xml = ?, response_xml = ?,
+         error_message = ?, retry_count = ?
+     WHERE id = ?`,
+    entry.traceId,
+    entry.status,
+    entry.invoiceId,
+    entry.taxCode,
+    entry.totalAmount,
+    entry.itemCount,
+    entry.requestXml,
+    entry.responseXml,
+    entry.errorMessage,
+    entry.retryCount,
+    id
+  );
+
 /** Ghi log lỗi (best-effort — không che lỗi gốc). */
 const writeFailedLog = async (db, { traceId, raw, error }) => {
   const safeNumber = (value) => {
@@ -285,9 +390,14 @@ const writeFailedLog = async (db, { traceId, raw, error }) => {
 /**
  * Xử lý POST /soap/invoice. Trả `{ xml, status }` là InvoiceResponse.
  * Lỗi dữ liệu → ghi log FAILED rồi ném lại để app.mjs trả soap:Fault.
+ * Khi consumer nội bộ gọi loopback (đính kèm x-internal-caller + x-internal-key),
+ * bỏ qua bước ghi log trong syncInvoice để tránh ghi đúp dòng (consumer tự quản lý retry_count).
  */
 export const syncInvoice = async (db, req) => {
   const traceId = truncate(asText(req.headers?.['x-trace-id']) || 'soap-local', 40);
+  const isInternalConsumer =
+    req.headers?.['x-internal-caller'] === 'integration-order-consumer' &&
+    req.headers?.['x-internal-key'] === config.internalServiceKey;
   let raw = '';
   try {
     raw = await readTextBody(req, MAX_SOAP_BODY_BYTES);
@@ -312,42 +422,275 @@ export const syncInvoice = async (db, req) => {
       };
     }
 
-    const failedRow = await db.get(
-      `SELECT COUNT(*) AS total FROM invoice_sync_logs
-       WHERE idempotency_key = ? AND status = ?`,
-      input.idempotencyKey,
-      'FAILED'
-    );
-    const retryCount = Number(failedRow?.total ?? 0);
-
     const invoiceId = newInvoiceId();
     const taxCode = config.invoiceMockTaxCode;
     const status = 'SYNCED';
     const responseXml = buildInvoiceResponseXml({ invoiceId, taxCode, status });
 
-    await insertLog(db, {
-      id: newId('inv'),
-      idempotencyKey: input.idempotencyKey,
-      orderId: truncate(input.orderId, 40),
-      traceId,
-      status,
-      invoiceId,
-      taxCode,
-      totalAmount: Math.trunc(input.totalAmount),
-      itemCount: input.items.length,
-      requestXml: raw,
-      responseXml,
-      errorMessage: null,
-      retryCount,
-    });
+    if (!isInternalConsumer) {
+      const failedRow = await db.get(
+        `SELECT COUNT(*) AS total FROM invoice_sync_logs
+         WHERE idempotency_key = ? AND status = ?`,
+        input.idempotencyKey,
+        'FAILED'
+      );
+      const retryCount = Number(failedRow?.total ?? 0);
+
+      await insertLog(db, {
+        id: newId('inv'),
+        idempotencyKey: input.idempotencyKey,
+        orderId: truncate(input.orderId, 40),
+        traceId,
+        status,
+        invoiceId,
+        taxCode,
+        totalAmount: Math.trunc(input.totalAmount),
+        itemCount: input.items.length,
+        requestXml: raw,
+        responseXml,
+        errorMessage: null,
+        retryCount,
+      });
+    }
 
     return { xml: responseXml, status: 200 };
   } catch (error) {
-    if (error instanceof AppError) {
+    if (error instanceof AppError && !isInternalConsumer) {
       await writeFailedLog(db, { traceId, raw, error });
     }
     throw error;
   }
+};
+
+/* ------------------------------------------------------------------ */
+/*  RabbitMQ Consumer / Fallback + Retry Exponential Backoff           */
+/* ------------------------------------------------------------------ */
+
+let customSoapTransport = null;
+
+/** Cho phép unit test giả lập lời gọi SOAP HTTP mà không cần mở socket thật. */
+export const setSoapTransport = (fn) => {
+  customSoapTransport = fn;
+};
+
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Gửi XML InvoiceRequest qua HTTP/HTTPS POST tới endpoint SOAP. */
+export const sendSoapHttpRequest = ({
+  url,
+  xml,
+  traceId = 'rmq-integration',
+  timeoutMs = config.invoiceSoapTimeoutMs,
+  isDefaultLocalEndpoint = false,
+}) => {
+  const payload = String(xml ?? '');
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    return Promise.reject(new Error(`URL SOAP không hợp lệ: ${url}`));
+  }
+
+  const client = parsedUrl.protocol === 'https:' ? https : http;
+  const headers = {
+    Accept: 'text/xml, application/xml, */*',
+    'Content-Type': 'text/xml; charset=utf-8',
+    'Content-Length': Buffer.byteLength(payload, 'utf8'),
+    SOAPAction: `"${INVOICE_NS}/SyncInvoice"`,
+    'X-Trace-Id': traceId,
+    ...(isDefaultLocalEndpoint
+      ? {
+          'X-Internal-Caller': 'integration-order-consumer',
+          'X-Internal-Key': config.internalServiceKey,
+        }
+      : {}),
+  };
+
+  return new Promise((resolve, reject) => {
+    const req = client.request(
+      {
+        protocol: parsedUrl.protocol,
+        hostname: parsedUrl.hostname,
+        port: parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80),
+        path: `${parsedUrl.pathname}${parsedUrl.search}`,
+        method: 'POST',
+        headers,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode ?? 502,
+            xml: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error(`SOAP endpoint quá thời gian phản hồi (${timeoutMs}ms).`));
+    });
+    req.on('error', reject);
+    req.write(payload);
+    req.end();
+  });
+};
+
+/**
+ * Xử lý sự kiện `order.completed` từ RabbitMQ (hoặc internal fallback):
+ * - Đóng gói XML InvoiceRequest (mục 5.2).
+ * - Gửi sang SOAP endpoint kèm Retry Exponential Backoff (mặc định 1s → 2s → 4s, tối đa 3 lần retry).
+ * - Đảm bảo idempotent theo idempotencyKey và cập nhật duy nhất 1 bản ghi trong invoice_sync_logs.
+ */
+export const processIntegrationOrderCompleted = async (db, event = {}, options = {}) => {
+  const orderId = truncate(asText(event?.orderId), 40);
+  const idempotencyKey = truncate(
+    asText(event?.idempotencyKey) || (orderId ? `order:${orderId}` : ''),
+    64
+  );
+  if (!idempotencyKey) {
+    return { skipped: true, reason: 'INVALID_EVENT' };
+  }
+
+  const traceId = truncate(asText(event?.traceId) || 'rmq-integration', 40);
+  const totalAmount = Number.isFinite(Number(event?.totalAmount))
+    ? Math.trunc(Number(event.totalAmount))
+    : null;
+  const itemCount = Array.isArray(event?.items) ? event.items.length : 0;
+
+  const syncedRow = await db.get(
+    `SELECT id, invoice_id, tax_code, status, retry_count FROM invoice_sync_logs
+     WHERE idempotency_key = ? AND status = ? ORDER BY created_at DESC`,
+    idempotencyKey,
+    'SYNCED'
+  );
+  if (syncedRow?.invoice_id) {
+    return {
+      skipped: true,
+      reason: 'ALREADY_SYNCED',
+      logId: syncedRow.id,
+      invoiceId: syncedRow.invoice_id,
+      taxCode: syncedRow.tax_code,
+      status: 'SYNCED',
+      retryCount: Number(syncedRow.retry_count ?? 0),
+    };
+  }
+
+  const requestXml = buildInvoiceRequestXml({
+    ...event,
+    orderId,
+    idempotencyKey,
+  });
+
+  const existingFailed = await db.get(
+    `SELECT id FROM invoice_sync_logs
+     WHERE idempotency_key = ? AND status = ? ORDER BY created_at DESC`,
+    idempotencyKey,
+    'FAILED'
+  );
+  let logId = existingFailed?.id ?? null;
+
+  const upsertSyncLog = async (entry) => {
+    if (logId) {
+      await updateLog(db, logId, entry);
+      return logId;
+    }
+    logId = newId('inv');
+    await insertLog(db, { id: logId, ...entry });
+    return logId;
+  };
+
+  const defaultLocalSoapUrl = `http://127.0.0.1:${config.servicePorts.integration}/soap/invoice`;
+  const soapUrl = options.soapUrl ?? (config.invoiceSoapUrl || defaultLocalSoapUrl);
+  const isDefaultLocalEndpoint =
+    options.isDefaultLocalEndpoint ?? (!options.soapUrl && !config.invoiceSoapUrl);
+  const maxRetries = options.maxRetries ?? config.invoiceMaxRetries;
+  const baseDelayMs = options.baseDelayMs ?? config.invoiceRetryBaseDelayMs;
+  const timeoutMs = options.timeoutMs ?? config.invoiceSoapTimeoutMs;
+  const sleep = options.sleep ?? defaultSleep;
+  const transport = options.transport ?? customSoapTransport ?? sendSoapHttpRequest;
+
+  let lastError = 'Đồng bộ hoá đơn thất bại.';
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    if (attempt > 0) {
+      const delayMs = baseDelayMs * 2 ** (attempt - 1);
+      await sleep(delayMs);
+    }
+
+    let responseXml = null;
+    try {
+      const response = await transport({
+        url: soapUrl,
+        xml: requestXml,
+        traceId,
+        timeoutMs,
+        isDefaultLocalEndpoint,
+      });
+      responseXml = typeof response?.xml === 'string' ? response.xml : null;
+      const status = Number(response?.status ?? 502);
+      const parsed = parseInvoiceResponseXml(responseXml ?? '');
+
+      if (status >= 200 && status < 300 && parsed.ok) {
+        await upsertSyncLog({
+          idempotencyKey,
+          orderId: orderId || null,
+          traceId,
+          status: 'SYNCED',
+          invoiceId: parsed.invoiceId,
+          taxCode: parsed.taxCode,
+          totalAmount,
+          itemCount,
+          requestXml,
+          responseXml,
+          errorMessage: null,
+          retryCount: attempt,
+        });
+
+        return {
+          skipped: false,
+          logId,
+          status: 'SYNCED',
+          invoiceId: parsed.invoiceId,
+          taxCode: parsed.taxCode,
+          retryCount: attempt,
+        };
+      }
+
+      lastError = parsed.ok
+        ? `SOAP endpoint trả mã HTTP ${status}.`
+        : parsed.errorMessage || `SOAP endpoint trả mã HTTP ${status}.`;
+    } catch (error) {
+      lastError = error?.message || 'Lỗi kết nối SOAP endpoint.';
+    }
+
+    await upsertSyncLog({
+      idempotencyKey,
+      orderId: orderId || null,
+      traceId,
+      status: 'FAILED',
+      invoiceId: null,
+      taxCode: null,
+      totalAmount,
+      itemCount,
+      requestXml,
+      responseXml: responseXml ? truncate(responseXml, 200_000) : null,
+      errorMessage: truncate(lastError, 400),
+      retryCount: attempt,
+    });
+  }
+
+  return {
+    skipped: false,
+    logId,
+    status: 'FAILED',
+    invoiceId: null,
+    taxCode: null,
+    retryCount: maxRetries,
+    errorMessage: truncate(lastError, 400),
+  };
 };
 
 /* ------------------------------------------------------------------ */
@@ -480,5 +823,14 @@ export const registerIntegrationV1Routes = (router) => {
     '/api/v1/integrations/invoices/logs/:id',
     async ({ db, params }) => getInvoiceLog(db, params.id),
     { roles: ['ADMIN'], permission: null }
+  );
+
+  // INTERNAL: nhận sự kiện order.completed dự phòng khi máy dev chưa bật RabbitMQ.
+  router.post(
+    '/internal/integrations/events/order-completed',
+    async ({ db, req }) => ({
+      data: await processIntegrationOrderCompleted(db, await readJsonBody(req)),
+    }),
+    { internal: true }
   );
 };

@@ -52,6 +52,9 @@ CREATE TABLE dbo.branches (
   id             NVARCHAR(20)  NOT NULL CONSTRAINT PK_branches PRIMARY KEY,
   name           NVARCHAR(100) NOT NULL,
   address        NVARCHAR(200) NOT NULL,
+  phone          NVARCHAR(20)  NULL,
+  lat            FLOAT         NULL,
+  lng            FLOAT         NULL,
   is_main_branch BIT           NOT NULL CONSTRAINT DF_branches_main DEFAULT 0,
   CONSTRAINT CK_branches_main CHECK (is_main_branch IN (0, 1))
 );
@@ -60,6 +63,17 @@ GO
 -- ---------------------------------------------------------------------
 --  Sản phẩm (giá VND, ngưỡng cảnh báo sắp hết, file ảnh theo SKU)
 -- ---------------------------------------------------------------------
+CREATE TABLE dbo.categories (
+  id          NVARCHAR(20) NOT NULL CONSTRAINT PK_categories PRIMARY KEY,
+  name        NVARCHAR(50) NOT NULL,
+  description NVARCHAR(200) NULL,
+  created_at  DATETIME2(0) NOT NULL CONSTRAINT DF_categories_created DEFAULT SYSUTCDATETIME(),
+  updated_at  DATETIME2(0) NOT NULL CONSTRAINT DF_categories_updated DEFAULT SYSUTCDATETIME()
+);
+GO
+CREATE UNIQUE INDEX ux_categories_name ON dbo.categories(name);
+GO
+
 CREATE TABLE dbo.products (
   sku           NVARCHAR(20)  NOT NULL CONSTRAINT PK_products PRIMARY KEY,
   name          NVARCHAR(200) NOT NULL,
@@ -74,7 +88,7 @@ CREATE TABLE dbo.products (
   image_base64 NVARCHAR(MAX) NULL,
   min_threshold INT           NOT NULL CONSTRAINT DF_products_min DEFAULT 10,
   image_file    NVARCHAR(50)  NULL,
-  created_at    DATETIME2(0)  NOT NULL CONSTRAINT DF_products_created DEFAULT SYSDATETIME(),
+  created_at    DATETIME2(0)  NOT NULL CONSTRAINT DF_products_created DEFAULT SYSUTCDATETIME(),
   CONSTRAINT CK_products_price CHECK (price >= 0),
   CONSTRAINT CK_products_cost_price CHECK (cost_price IS NULL OR cost_price >= 0),
   CONSTRAINT CK_products_min CHECK (min_threshold >= 0)
@@ -92,7 +106,7 @@ CREATE TABLE dbo.inventory (
   branch_id  NVARCHAR(20) NOT NULL,
   sku        NVARCHAR(20) NOT NULL,
   quantity   INT          NOT NULL CONSTRAINT DF_inventory_qty DEFAULT 0,
-  updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_updated DEFAULT SYSDATETIME(),
+  updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_updated DEFAULT SYSUTCDATETIME(),
   CONSTRAINT UQ_inventory_branch_sku UNIQUE (branch_id, sku),
   CONSTRAINT FK_inventory_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
   CONSTRAINT FK_inventory_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
@@ -203,7 +217,7 @@ CREATE TABLE dbo.inventory_lots (
   received_quantity   INT NOT NULL,
   remaining_quantity  INT NOT NULL,
   expiry_date         DATE NULL,
-  created_at          DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_lots_created DEFAULT SYSDATETIME(),
+  created_at          DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_lots_created DEFAULT SYSUTCDATETIME(),
   CONSTRAINT FK_inventory_lots_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
   CONSTRAINT FK_inventory_lots_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
   CONSTRAINT FK_inventory_lots_receipt FOREIGN KEY (source_transfer_id) REFERENCES dbo.stock_transfers(id),
@@ -298,7 +312,7 @@ CREATE TABLE dbo.accounts (
   branch_id     NVARCHAR(20)  NULL,
   CONSTRAINT FK_accounts_staff FOREIGN KEY (staff_id) REFERENCES dbo.staff(id) ON DELETE CASCADE,
   CONSTRAINT FK_accounts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
-  CONSTRAINT CK_accounts_role CHECK (role IN (N'ADMIN', N'MANAGER', N'STAFF'))
+  CONSTRAINT CK_accounts_role CHECK (role IN (N'ADMIN', N'MANAGER', N'STAFF', N'CUSTOMER'))
 );
 GO
 
@@ -312,7 +326,7 @@ CREATE TABLE dbo.purchase_drafts (
   created_by_user_id NVARCHAR(20) NOT NULL,
   created_by_name   NVARCHAR(100) NOT NULL,
   payload           NVARCHAR(MAX) NOT NULL,
-  updated_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSDATETIME(),
+  updated_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSUTCDATETIME(),
   CONSTRAINT FK_purchase_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
   CONSTRAINT FK_purchase_drafts_owner FOREIGN KEY (created_by_user_id)
     REFERENCES dbo.accounts(user_id) ON DELETE CASCADE
@@ -325,6 +339,22 @@ GO
 -- ---------------------------------------------------------------------
 --  Thông báo theo từng tài khoản nhận
 -- ---------------------------------------------------------------------
+-- ---------------------------------------------------------------------
+--  Phiên đăng nhập (heartbeat / logout / on-duty)
+-- ---------------------------------------------------------------------
+CREATE TABLE dbo.user_sessions (
+  id              NVARCHAR(40)  NOT NULL CONSTRAINT PK_user_sessions PRIMARY KEY,
+  user_id         NVARCHAR(20)  NOT NULL,
+  store_id        NVARCHAR(20)  NULL,
+  role            NVARCHAR(20)  NOT NULL,
+  client_platform NVARCHAR(20)  NOT NULL,
+  login_at        DATETIME2(0)  NOT NULL,
+  last_active_at  DATETIME2(0)  NOT NULL,
+  logout_at       DATETIME2(0)  NULL,
+  CONSTRAINT FK_user_sessions_user FOREIGN KEY (user_id) REFERENCES dbo.accounts (user_id)
+);
+GO
+
 CREATE TABLE dbo.notifications (
   id                  NVARCHAR(40)  NOT NULL CONSTRAINT PK_notifications PRIMARY KEY,
   recipient_user_id   NVARCHAR(20)  NOT NULL,
@@ -337,7 +367,7 @@ CREATE TABLE dbo.notifications (
   idempotency_key     NVARCHAR(100) NULL,
   is_read             BIT           NOT NULL CONSTRAINT DF_notifications_is_read DEFAULT 0,
   read_at             DATETIME2(0)  NULL,
-  created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_notifications_created DEFAULT SYSDATETIME(),
+  created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_notifications_created DEFAULT SYSUTCDATETIME(),
   CONSTRAINT FK_notifications_recipient FOREIGN KEY (recipient_user_id)
     REFERENCES dbo.accounts(user_id) ON DELETE CASCADE,
   CONSTRAINT CK_notifications_read CHECK (
@@ -373,7 +403,7 @@ CREATE TABLE dbo.expired_disposals (
   note                NVARCHAR(500) NULL,
   created_by_user_id  NVARCHAR(20) NOT NULL,
   created_by_name     NVARCHAR(100) NOT NULL,
-  created_at          DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposals_created DEFAULT SYSDATETIME(),
+  created_at          DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposals_created DEFAULT SYSUTCDATETIME(),
   CONSTRAINT FK_expired_disposals_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
   CONSTRAINT FK_expired_disposals_lot FOREIGN KEY (lot_id) REFERENCES dbo.inventory_lots(id),
   CONSTRAINT FK_expired_disposals_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
@@ -391,7 +421,7 @@ CREATE TABLE dbo.expired_disposal_evidence (
   file_name     NVARCHAR(200) NOT NULL,
   mime_type     NVARCHAR(50) NOT NULL,
   data_base64   NVARCHAR(MAX) NOT NULL,
-  created_at    DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_evidence_created DEFAULT SYSDATETIME(),
+  created_at    DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_evidence_created DEFAULT SYSUTCDATETIME(),
   CONSTRAINT FK_expired_disposal_evidence_disposal FOREIGN KEY (disposal_id)
     REFERENCES dbo.expired_disposals(id) ON DELETE CASCADE
 );
@@ -406,7 +436,7 @@ CREATE TABLE dbo.expired_disposal_drafts (
   sku                NVARCHAR(20) NOT NULL,
   created_by_user_id NVARCHAR(20) NOT NULL,
   payload            NVARCHAR(MAX) NOT NULL,
-  updated_at         DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_drafts_updated DEFAULT SYSDATETIME(),
+  updated_at         DATETIME2(0) NOT NULL CONSTRAINT DF_expired_disposal_drafts_updated DEFAULT SYSUTCDATETIME(),
   CONSTRAINT FK_expired_disposal_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
   CONSTRAINT FK_expired_disposal_drafts_product FOREIGN KEY (sku) REFERENCES dbo.products(sku),
   CONSTRAINT FK_expired_disposal_drafts_account FOREIGN KEY (created_by_user_id)
@@ -463,7 +493,7 @@ CREATE TABLE dbo.invoice_sync_logs (
   response_xml    NVARCHAR(MAX) NULL,
   error_message   NVARCHAR(400) NULL,
   retry_count     INT           NOT NULL CONSTRAINT DF_invoice_logs_retry DEFAULT 0,
-  created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_invoice_logs_created DEFAULT SYSDATETIME(),
+  created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_invoice_logs_created DEFAULT SYSUTCDATETIME(),
   CONSTRAINT CK_invoice_logs_status CHECK (status IN (N'SYNCED', N'FAILED'))
 );
 GO

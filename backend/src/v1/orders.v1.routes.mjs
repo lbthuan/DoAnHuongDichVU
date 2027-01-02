@@ -6,6 +6,7 @@
  *   4. GET  /api/v1/orders/:orderId
  *   5. POST /api/v1/orders/:orderId/cancel
  *   6. GET  /api/v1/orders/:orderId/receipt
+ *   +  GET  /internal/orders/summary (internal — Report Service)
  */
 import { readJsonBody } from '../http/respond.mjs';
 import { requireIdempotencyKey } from './idempotency.mjs';
@@ -62,7 +63,36 @@ export const registerOrderV1Routes = (router) => {
 
   router.get(
     '/api/v1/orders/:orderId/receipt',
-    ({ db, auth, params }) => ordersV1Service.getOrderReceiptV1(db, auth, params.orderId),
+    ({ db, auth, params, req }) =>
+      ordersV1Service.getOrderReceiptV1(db, auth, params.orderId, req),
     ORDERS_PERM
+  );
+
+  router.get(
+    '/internal/orders/summary',
+    ({ db, query }) => ordersV1Service.getOrdersSummaryInternal(db, query),
+    { internal: true }
+  );
+
+  router.get(
+    '/internal/orders/store-usage',
+    async ({ db, query }) => {
+      const storeId = typeof query.storeId === 'string' ? query.storeId.trim() : '';
+      if (!storeId) return { data: { count: 0 } };
+      const row = await db.get('SELECT COUNT(*) AS total FROM orders WHERE branch_id = ?', storeId);
+      return { data: { count: Number(row?.total ?? 0) } };
+    },
+    { internal: true }
+  );
+
+  router.get(
+    '/internal/orders/product-usage',
+    async ({ db, query }) => {
+      const sku = typeof query.sku === 'string' ? query.sku.trim() : '';
+      if (!sku) return { data: { count: 0 } };
+      const row = await db.get('SELECT COUNT(*) AS total FROM order_items WHERE sku = ?', sku);
+      return { data: { count: Number(row?.total ?? 0) } };
+    },
+    { internal: true }
   );
 };

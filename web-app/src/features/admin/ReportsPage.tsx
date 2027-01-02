@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AppLayout } from '../../components/AppLayout';
 import { useAuth } from '../../context/AuthContext';
 import { ApiClientError } from '../../services/apiClient';
 import { listStores, type Store } from './storesApi';
@@ -71,7 +72,11 @@ const ReportChart: React.FC<{ report: RevenueReport }> = ({ report }) => {
         {report.points.map((point) => {
           const percent = max > 0 ? Math.round((point.revenue / max) * 100) : 0;
           return (
-            <div className="report-bar-col" key={point.key} title={`${point.label}: ${formatMoney(point.revenue)}`}>
+            <div
+              className="report-bar-col"
+              key={point.key}
+              title={`${point.label}: ${formatMoney(point.revenue)}`}
+            >
               {max > 0 && <span className="report-bar-value">{formatCompact(point.revenue)}</span>}
               <div
                 className="report-bar"
@@ -96,7 +101,7 @@ const ReportChart: React.FC<{ report: RevenueReport }> = ({ report }) => {
 };
 
 export const ReportsPage: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
 
   const [stores, setStores] = useState<Store[]>([]);
@@ -121,9 +126,7 @@ export const ReportsPage: React.FC = () => {
       .then((items) => {
         if (!cancelled) setStores(items);
       })
-      .catch(() => {
-        // Không tải được danh sách chi nhánh: vẫn xem báo cáo toàn hệ thống.
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -174,213 +177,268 @@ export const ReportsPage: React.FC = () => {
   }, [buildQuery, isAdmin]);
 
   useEffect(() => {
-    load();
-    // Chỉ tải lại khi bộ lọc đổi.
+    void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, from, to, storeId, isAdmin]);
 
   return (
-    <div className="admin-shell">
-      <div className="admin-container">
-        <div className="admin-topbar">
-          <div>
-            <h1>Báo cáo &amp; dashboard</h1>
-            <p>Doanh thu, đơn hàng, sản phẩm bán chạy và so sánh chi nhánh.</p>
+    <AppLayout
+      title="Dashboard & Báo cáo"
+      subtitle="Theo dõi doanh thu, đơn hàng, tồn kho thấp, nhân viên đang trong ca và so sánh hiệu suất chi nhánh."
+    >
+      <div className="admin-card">
+        <div className="report-filters">
+          <div className="admin-field">
+            <label htmlFor="report-mode">Kỳ báo cáo</label>
+            <select
+              id="report-mode"
+              value={mode}
+              onChange={(e) => setMode(e.target.value as FilterMode)}
+            >
+              <option value="DAY">{PERIOD_LABELS.DAY}</option>
+              <option value="WEEK">{PERIOD_LABELS.WEEK}</option>
+              <option value="MONTH">{PERIOD_LABELS.MONTH}</option>
+              <option value="YEAR">{PERIOD_LABELS.YEAR}</option>
+              <option value="CUSTOM">{PERIOD_LABELS.CUSTOM}</option>
+            </select>
           </div>
-          <nav className="admin-nav">
-            <Link className="admin-link" to="/admin/stores">
-              Chi nhánh
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/products">
-              Sản phẩm
-            </Link>
-            <Link className="admin-link" to="/admin/promotions">
-              Khuyến mãi
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/transfers">
-              Chuyển kho
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/alerts">
-              Cảnh báo tồn
-            </Link>
-            <Link className="admin-link" to="/catalog-inventory/audits">
-              Kiểm kê
-            </Link>
-            <Link className="admin-link" to="/admin/invoice-logs">
-              Log hoá đơn
-            </Link>
-            <Link className="admin-link" to="/admin/users">
-              Người dùng
-            </Link>
-            <Link className="admin-link" to="/notifications">
-              Thông báo
-            </Link>
-            <Link className="admin-link" to="/pos">
-              ← Về quầy bán hàng
-            </Link>
-            <button type="button" className="admin-link" onClick={() => void logout()}>
-              Đăng xuất
-            </button>
-          </nav>
-        </div>
 
-        <div className="admin-card">
-          <div className="report-filters">
+          {mode === 'CUSTOM' && (
+            <>
+              <div className="admin-field">
+                <label htmlFor="report-from">Từ ngày</label>
+                <input
+                  id="report-from"
+                  type="date"
+                  value={from}
+                  max={to || undefined}
+                  onChange={(e) => setFrom(e.target.value)}
+                />
+              </div>
+              <div className="admin-field">
+                <label htmlFor="report-to">Đến ngày</label>
+                <input
+                  id="report-to"
+                  type="date"
+                  value={to}
+                  min={from || undefined}
+                  onChange={(e) => setTo(e.target.value)}
+                />
+              </div>
+            </>
+          )}
+
+          {isAdmin && (
             <div className="admin-field">
-              <label htmlFor="report-mode">Kỳ báo cáo</label>
+              <label htmlFor="report-store">Chi nhánh</label>
               <select
-                id="report-mode"
-                value={mode}
-                onChange={(e) => setMode(e.target.value as FilterMode)}
+                id="report-store"
+                value={storeId}
+                onChange={(e) => setStoreId(e.target.value)}
               >
-                <option value="DAY">{PERIOD_LABELS.DAY}</option>
-                <option value="WEEK">{PERIOD_LABELS.WEEK}</option>
-                <option value="MONTH">{PERIOD_LABELS.MONTH}</option>
-                <option value="YEAR">{PERIOD_LABELS.YEAR}</option>
-                <option value="CUSTOM">{PERIOD_LABELS.CUSTOM}</option>
+                <option value="">Tất cả chi nhánh</option>
+                {stores.map((store) => (
+                  <option key={store.id} value={store.id}>
+                    {store.name}
+                  </option>
+                ))}
               </select>
             </div>
-
-            {mode === 'CUSTOM' && (
-              <>
-                <div className="admin-field">
-                  <label htmlFor="report-from">Từ ngày</label>
-                  <input
-                    id="report-from"
-                    type="date"
-                    value={from}
-                    max={to || undefined}
-                    onChange={(e) => setFrom(e.target.value)}
-                  />
-                </div>
-                <div className="admin-field">
-                  <label htmlFor="report-to">Đến ngày</label>
-                  <input
-                    id="report-to"
-                    type="date"
-                    value={to}
-                    min={from || undefined}
-                    onChange={(e) => setTo(e.target.value)}
-                  />
-                </div>
-              </>
-            )}
-
-            {isAdmin && (
-              <div className="admin-field">
-                <label htmlFor="report-store">Chi nhánh</label>
-                <select
-                  id="report-store"
-                  value={storeId}
-                  onChange={(e) => setStoreId(e.target.value)}
-                >
-                  <option value="">Tất cả chi nhánh</option>
-                  {stores.map((store) => (
-                    <option key={store.id} value={store.id}>
-                      {store.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <button className="admin-btn primary" type="button" onClick={load} disabled={loading}>
-              {loading ? 'Đang tải...' : 'Xem báo cáo'}
-            </button>
-          </div>
-        </div>
-
-        {stale && (
-          <div className="admin-banner warning">
-            Dữ liệu có thể chưa được cập nhật mới nhất.
-          </div>
-        )}
-        {error && <div className="admin-banner error">{error}</div>}
-        {!isAdmin && (
-          <div className="report-range-note">
-            Bạn đang xem báo cáo của chi nhánh được phân công.
-          </div>
-        )}
-
-        {dashboard && (
-          <div className="report-cards">
-            <div className="report-card">
-              <div className="label">Doanh thu ({dashboard.range.from === dashboard.range.to ? formatDateVN(dashboard.range.from) : `${formatDateVN(dashboard.range.from)} – ${formatDateVN(dashboard.range.to)}`})</div>
-              <div className="value">{formatMoney(dashboard.revenue)}</div>
-              <div className="sub">
-                Kỳ trước: {formatMoney(dashboard.previousRevenue)} ·{' '}
-                <span
-                  className={`delta ${
-                    dashboard.revenueChangePercent > 0
-                      ? 'up'
-                      : dashboard.revenueChangePercent < 0
-                        ? 'down'
-                        : ''
-                  }`}
-                >
-                  {dashboard.revenueChangePercent > 0 ? '+' : ''}
-                  {dashboard.revenueChangePercent}%
-                </span>
-              </div>
-            </div>
-
-            <div className="report-card">
-              <div className="label">Số đơn hàng</div>
-              <div className="value">{dashboard.orderCount.toLocaleString('vi-VN')}</div>
-              <div className="sub">Kỳ trước: {dashboard.previousOrderCount.toLocaleString('vi-VN')}</div>
-            </div>
-
-            <div className="report-card">
-              <div className="label">Giá trị đơn trung bình</div>
-              <div className="value">{formatMoney(dashboard.averageOrderValue)}</div>
-              <div className="sub">Trong kỳ báo cáo</div>
-            </div>
-
-            <div className="report-card">
-              <div className="label">Mặt hàng tồn thấp</div>
-              <div className="value">{dashboard.lowStockItemCount.toLocaleString('vi-VN')}</div>
-              <div className="sub">Số lượng tồn ≤ ngưỡng cảnh báo</div>
-            </div>
-          </div>
-        )}
-
-        <div className="admin-card">
-          <h2>Biểu đồ doanh thu</h2>
-          {revenue ? (
-            <>
-              <div className="report-range-note">
-                Tổng doanh thu: {formatMoney(revenue.totalRevenue)} ·{' '}
-                {formatDateVN(revenue.range.from)} – {formatDateVN(revenue.range.to)}
-              </div>
-              <ReportChart report={revenue} />
-            </>
-          ) : (
-            <div className="admin-empty">{loading ? 'Đang tải biểu đồ...' : 'Chưa có dữ liệu.'}</div>
           )}
-        </div>
 
+          <button
+            className="admin-btn primary"
+            type="button"
+            onClick={() => void load()}
+            disabled={loading}
+          >
+            {loading ? 'Đang tải...' : 'Xem báo cáo'}
+          </button>
+        </div>
+      </div>
+
+      {stale && (
+        <div className="admin-banner warning">
+          Dữ liệu đang hiển thị từ bộ nhớ đệm và có thể chưa được cập nhật mới nhất.
+        </div>
+      )}
+      {error && <div className="admin-banner error">{error}</div>}
+      {!isAdmin && (
+        <div className="report-range-note">
+          Bạn đang xem báo cáo của chi nhánh được phân công ({user?.storeName ?? user?.storeId}).
+        </div>
+      )}
+
+      {dashboard && (
+        <div className="report-cards">
+          <div className="report-card">
+            <div className="label">
+              Doanh thu (
+              {dashboard.range.from === dashboard.range.to
+                ? formatDateVN(dashboard.range.from)
+                : `${formatDateVN(dashboard.range.from)} – ${formatDateVN(dashboard.range.to)}`}
+              )
+            </div>
+            <div className="value" style={{ color: 'var(--brand)' }}>
+              {formatMoney(dashboard.revenue)}
+            </div>
+            <div className="sub">
+              Kỳ trước: {formatMoney(dashboard.previousRevenue)} ·{' '}
+              <span
+                className={`delta ${
+                  dashboard.revenueChangePercent > 0
+                    ? 'up'
+                    : dashboard.revenueChangePercent < 0
+                      ? 'down'
+                      : ''
+                }`}
+              >
+                {dashboard.revenueChangePercent > 0 ? '+' : ''}
+                {dashboard.revenueChangePercent}%
+              </span>
+            </div>
+          </div>
+
+          <div className="report-card accent-cyan">
+            <div className="label">Số đơn hàng</div>
+            <div className="value">{dashboard.orderCount.toLocaleString('vi-VN')}</div>
+            <div className="sub">
+              Kỳ trước: {dashboard.previousOrderCount.toLocaleString('vi-VN')} ·{' '}
+              <Link to="/admin/orders" style={{ color: 'var(--brand)', fontWeight: 600 }}>
+                Xem đơn →
+              </Link>
+            </div>
+          </div>
+
+          <div className="report-card">
+            <div className="label">Giá trị đơn trung bình</div>
+            <div className="value">{formatMoney(dashboard.averageOrderValue)}</div>
+            <div className="sub">Trong kỳ báo cáo</div>
+          </div>
+
+          <div className="report-card accent-amber">
+            <div className="label">Mặt hàng tồn thấp</div>
+            <div className="value">{dashboard.lowStockItemCount.toLocaleString('vi-VN')}</div>
+            <div className="sub">
+              Tồn ≤ ngưỡng tối thiểu ·{' '}
+              <Link
+                to="/catalog-inventory/alerts"
+                style={{ color: 'var(--brand)', fontWeight: 600 }}
+              >
+                Xem cảnh báo →
+              </Link>
+            </div>
+          </div>
+
+          <div className="report-card accent-green">
+            <div className="label">Nhân viên đang trong ca</div>
+            <div className="value">{(dashboard.activeStaffCount ?? 0).toLocaleString('vi-VN')}</div>
+            <div className="sub">
+              Đang hoạt động POS / App ·{' '}
+              <Link
+                to="/admin/users?tab=on-duty"
+                style={{ color: 'var(--brand)', fontWeight: 600 }}
+              >
+                Xem trực ca →
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="admin-card">
+        <h2>Biểu đồ doanh thu</h2>
+        {revenue ? (
+          <>
+            <div className="report-range-note">
+              Tổng doanh thu: <strong>{formatMoney(revenue.totalRevenue)}</strong> ·{' '}
+              {formatDateVN(revenue.range.from)} – {formatDateVN(revenue.range.to)}
+            </div>
+            <ReportChart report={revenue} />
+          </>
+        ) : (
+          <div className="admin-empty">{loading ? 'Đang tải biểu đồ...' : 'Chưa có dữ liệu.'}</div>
+        )}
+      </div>
+
+      <div className="admin-card">
+        <h2>Top 5 sản phẩm bán chạy</h2>
+        {topProducts && topProducts.items.length > 0 ? (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Sản phẩm</th>
+                  <th>SKU</th>
+                  <th>Số lượng bán</th>
+                  <th>Doanh thu</th>
+                </tr>
+              </thead>
+              <tbody>
+                {topProducts.items.map((item, index) => (
+                  <tr key={item.sku ?? `${item.name}-${index}`}>
+                    <td>{index + 1}</td>
+                    <td>
+                      <strong>{item.name}</strong>
+                    </td>
+                    <td>{item.sku ?? '—'}</td>
+                    <td>{item.soldQuantity.toLocaleString('vi-VN')}</td>
+                    <td>
+                      <strong style={{ color: 'var(--brand)' }}>
+                        {formatMoney(item.totalRevenue)}
+                      </strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="admin-empty">
+            {loading ? 'Đang tải danh sách...' : 'Không có sản phẩm nào được bán trong kỳ này.'}
+          </div>
+        )}
+      </div>
+
+      {isAdmin && (
         <div className="admin-card">
-          <h2>Top 5 sản phẩm bán chạy</h2>
-          {topProducts && topProducts.items.length > 0 ? (
+          <h2>So sánh chi nhánh</h2>
+          {comparison && comparison.stores.length > 0 ? (
             <div className="admin-table-wrap">
               <table className="admin-table">
                 <thead>
                   <tr>
-                    <th>#</th>
-                    <th>Sản phẩm</th>
-                    <th>SKU</th>
-                    <th>Số lượng bán</th>
+                    <th>Chi nhánh</th>
                     <th>Doanh thu</th>
+                    <th>Tỷ trọng</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {topProducts.items.map((item, index) => (
-                    <tr key={item.sku ?? `${item.name}-${index}`}>
-                      <td>{index + 1}</td>
-                      <td>{item.name}</td>
-                      <td>{item.sku ?? '—'}</td>
-                      <td>{item.soldQuantity.toLocaleString('vi-VN')}</td>
-                      <td>{formatMoney(item.totalRevenue)}</td>
+                  {comparison.stores.map((store) => (
+                    <tr key={store.storeId}>
+                      <td>
+                        <strong>{store.name}</strong>
+                        {store.isMainBranch && (
+                          <span className="admin-badge info" style={{ marginLeft: 8 }}>
+                            Chi nhánh chính
+                          </span>
+                        )}
+                      </td>
+                      <td>{formatMoney(store.revenue)}</td>
+                      <td>
+                        <div className="report-share">
+                          <div className="report-share-track">
+                            <div
+                              className="report-share-fill"
+                              style={{
+                                width: `${Math.min(Math.max(store.sharePercent, 0), 100)}%`,
+                              }}
+                            />
+                          </div>
+                          <span>{store.sharePercent}%</span>
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -388,56 +446,11 @@ export const ReportsPage: React.FC = () => {
             </div>
           ) : (
             <div className="admin-empty">
-              {loading ? 'Đang tải danh sách...' : 'Không có sản phẩm nào được bán trong kỳ này.'}
+              {loading ? 'Đang tải số liệu...' : 'Chưa có số liệu so sánh chi nhánh.'}
             </div>
           )}
         </div>
-
-        {isAdmin && (
-          <div className="admin-card">
-            <h2>So sánh chi nhánh</h2>
-            {comparison && comparison.stores.length > 0 ? (
-              <div className="admin-table-wrap">
-                <table className="admin-table">
-                  <thead>
-                    <tr>
-                      <th>Chi nhánh</th>
-                      <th>Doanh thu</th>
-                      <th>Tỷ trọng</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {comparison.stores.map((store) => (
-                      <tr key={store.storeId}>
-                        <td>
-                          {store.name}
-                          {store.isMainBranch ? ' (chi nhánh chính)' : ''}
-                        </td>
-                        <td>{formatMoney(store.revenue)}</td>
-                        <td>
-                          <div className="report-share">
-                            <div className="report-share-track">
-                              <div
-                                className="report-share-fill"
-                                style={{ width: `${Math.min(Math.max(store.sharePercent, 0), 100)}%` }}
-                              />
-                            </div>
-                            <span>{store.sharePercent}%</span>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="admin-empty">
-                {loading ? 'Đang tải số liệu...' : 'Chưa có số liệu so sánh chi nhánh.'}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
+      )}
+    </AppLayout>
   );
 };

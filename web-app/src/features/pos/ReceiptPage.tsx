@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import { posApi } from './posApi';
 import type { OrderReceipt } from './types';
 
@@ -14,6 +15,7 @@ const PAYMENT_TEXT: Record<string, string> = {
 
 export const ReceiptPage: React.FC = () => {
   const { orderId } = useParams<{ orderId: string }>();
+  const { user } = useAuth();
   const navigate = useNavigate();
 
   const [receipt, setReceipt] = useState<OrderReceipt | null>(null);
@@ -55,10 +57,19 @@ export const ReceiptPage: React.FC = () => {
     <div className="receipt-page">
       <div className="receipt-actions no-print">
         <button type="button" className="btn btn-secondary" onClick={() => navigate('/pos')}>
-          ← Đơn hàng mới (Quay lại POS)
+          ← Quầy bán hàng POS
         </button>
+        {(user?.role === 'ADMIN' || user?.role === 'MANAGER') && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => navigate('/admin/orders')}
+          >
+            Danh sách đơn hàng
+          </button>
+        )}
         <button type="button" className="btn btn-primary" onClick={() => window.print()}>
-          🖨️ In hóa đơn nhiệt (Ctrl + P)
+          In hóa đơn nhiệt (Ctrl + P)
         </button>
       </div>
 

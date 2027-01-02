@@ -1,5 +1,6 @@
 import { requestV1 } from '../../services/apiClient';
 import type {
+  CustomerPointsResult,
   LoyaltyCustomer,
   LoyaltyPromotion,
   LoyaltyVoucher,
@@ -115,6 +116,27 @@ export const posApi = {
       body: payload,
     });
     return res.data;
+  },
+
+  /** Xem điểm tích lũy, hạng thẻ và lịch sử cộng/tiêu điểm của khách hàng. */
+  getCustomerPoints: async (
+    customerId: string,
+    page = 1,
+    size = 15
+  ): Promise<CustomerPointsResult> => {
+    const qs = new URLSearchParams({ page: String(page), size: String(size) });
+    const res = await requestV1<Omit<CustomerPointsResult, 'meta'>>(
+      `/api/v1/loyalty/customers/${encodeURIComponent(customerId)}/points?${qs.toString()}`
+    );
+    return {
+      ...res.data,
+      history: res.data?.history ?? [],
+      meta: {
+        page: res.meta?.page ?? page,
+        size: res.meta?.size ?? size,
+        total: res.meta?.total ?? res.data?.history?.length ?? 0,
+      },
+    };
   },
 
   /** Kho voucher khả dụng của khách hàng. */

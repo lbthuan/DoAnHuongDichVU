@@ -12,6 +12,8 @@ import {
   findStaffRow,
 } from '../repositories/staff.repository.mjs';
 import { findBranch } from '../repositories/catalog.repository.mjs';
+import { callInternalService } from '../v1/httpClient.mjs';
+import { isSeparatedSoaDb } from '../v1/crossServiceLookup.mjs';
 
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
@@ -60,8 +62,28 @@ export const authenticate = async (db, req) => {
   const payload = token ? verifyToken(token) : null;
   if (!payload) throw unauthorized();
 
+  if (isSeparatedSoaDb(db, 'StoreIdentityDB')) {
+    return callInternalService({
+      service: 'identity',
+      method: 'GET',
+      path: '/internal/auth/verify',
+      headers: { Authorization: `Bearer ${token}` },
+      caller: db?.databaseName || 'report-service',
+      traceId: req.headers?.['x-trace-id'] ?? '',
+    });
+  }
+
   const account = await findAccountByUserId(db, payload.sub);
   if (!account) throw unauthorized('Phiên đăng nhập không còn hiệu lực.');
+
+  if (payload.sessionId) {
+    const session = await db
+      .get('SELECT logout_at FROM user_sessions WHERE id = ? AND user_id = ?', payload.sessionId, payload.sub)
+      .catch(() => null);
+    if (session?.logout_at) {
+      throw unauthorized('Phiên đăng nhập đã được đăng xuất.');
+    }
+  }
 
   const staff = account.staff_id ? await findStaffRow(db, account.staff_id) : null;
   if (account.staff_id && (!staff || staff.deleted_at)) {
@@ -100,6 +122,9 @@ export const hasPermission = async (db, auth, permission) => {
     return false;
   }
   if (!auth.staffId) return false;
+  if (auth.permissions && typeof auth.permissions === 'object' && permission in auth.permissions) {
+    return !!auth.permissions[permission];
+  }
   const row = await db.get(
     'SELECT enabled FROM staff_permissions WHERE staff_id = ? AND permission = ?',
     auth.staffId,

@@ -45,22 +45,72 @@ export const replaceStaffBranchIds = async (db, staffId, branchIds) => {
   }
 };
 
-export const listStaff = async (db, branchId) => {
-  const rows = branchId
-    ? await db.all(
-        `SELECT DISTINCT s.* FROM staff s
-         JOIN staff_branch_assignments a ON a.staff_id = s.id
-         WHERE s.deleted_at IS NULL AND a.branch_id = ? ORDER BY s.code`,
-        branchId
-      )
-    : await db.all('SELECT * FROM staff WHERE deleted_at IS NULL ORDER BY code');
+export const listStaff = async (db, options = {}) => {
+  const opts = typeof options === 'string' ? { branchId: options } : (options || {});
+  const branchId = opts.branchId ? String(opts.branchId).trim() : '';
+  const role = opts.role ? String(opts.role).trim() : '';
+  const keyword = opts.keyword ? String(opts.keyword).trim().toLowerCase() : '';
+  const page = Number.isInteger(opts.page) && opts.page > 0 ? opts.page : null;
+  const size = Number.isInteger(opts.size) && opts.size > 0 ? Math.min(opts.size, 100) : null;
+  const useAdvanced = !!(role || keyword || page || size);
 
+  // Giữ đường query cũ khi không dùng filter/phân trang để tương thích test/mock cũ.
+  if (!useAdvanced) {
+    const rows = branchId
+      ? await db.all(
+          `SELECT DISTINCT s.* FROM staff s
+           JOIN staff_branch_assignments a ON a.staff_id = s.id
+           WHERE s.deleted_at IS NULL AND a.branch_id = ? ORDER BY s.code`,
+          branchId
+        )
+      : await db.all('SELECT * FROM staff WHERE deleted_at IS NULL ORDER BY code');
+    const permissions = await permissionsOf(db, rows.map((row) => row.id));
+    const data = await Promise.all(
+      rows.map(async (row) =>
+        mapStaff(row, permissions.get(row.id), await getStaffBranchIds(db, row.id))
+      )
+    );
+    return { data, total: data.length, page: null, size: null };
+  }
+
+  const where = ['s.deleted_at IS NULL'];
+  const params = [];
+  if (branchId) {
+    where.push('EXISTS (SELECT 1 FROM staff_branch_assignments a WHERE a.staff_id = s.id AND a.branch_id = ?)');
+    params.push(branchId);
+  }
+  if (role) {
+    const roleMap = { MANAGER: 'Quản lý', STAFF: 'Nhân viên', CASHIER: 'Nhân viên' };
+    const mapped = roleMap[role.toUpperCase()] || role;
+    where.push('s.role = ?');
+    params.push(mapped);
+  }
+  if (keyword) {
+    where.push("(LOWER(s.name) LIKE ? OR LOWER(s.email) LIKE ? OR LOWER(s.phone) LIKE ? OR LOWER(s.code) LIKE ?)");
+    const like = `%${keyword}%`;
+    params.push(like, like, like, like);
+  }
+
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const countRow = await db.get(`SELECT COUNT(*) AS total FROM staff s ${whereSql}`, ...params);
+  const total = Number(countRow?.total ?? 0);
+
+  let sql = `SELECT s.* FROM staff s ${whereSql} ORDER BY s.code`;
+  const pagingParams = [...params];
+  if (page && size) {
+    const offset = (page - 1) * size;
+    sql += ' OFFSET ? ROWS FETCH NEXT ? ROWS ONLY';
+    pagingParams.push(offset, size);
+  }
+
+  const rows = await db.all(sql, ...pagingParams);
   const permissions = await permissionsOf(db, rows.map((row) => row.id));
-  return Promise.all(
+  const data = await Promise.all(
     rows.map(async (row) =>
       mapStaff(row, permissions.get(row.id), await getStaffBranchIds(db, row.id))
     )
   );
+  return { data, total, page, size };
 };
 
 export const findStaffRow = (db, staffId) =>

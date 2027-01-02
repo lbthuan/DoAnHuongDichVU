@@ -13,6 +13,7 @@ import {
 } from '../repositories/catalog.repository.mjs';
 import { AppError, badRequest, conflict, forbidden, hasFields, notFound } from '../utils/errors.mjs';
 import { getProductImage, setPrice } from '../services/inventory.service.mjs';
+import { callInternalService } from './httpClient.mjs';
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
 // Ảnh base64 của Expo có thể tới ~12MB.
@@ -32,6 +33,7 @@ const mapProductV1 = (row) => ({
   sku: row.sku,
   name: row.name,
   category: row.category,
+  categoryId: row.category_id ?? null,
   unit: row.unit,
   sellingPrice: row.price,
   price: row.price,
@@ -40,6 +42,7 @@ const mapProductV1 = (row) => ({
   status: row.status ?? 'ACTIVE',
   minThreshold: row.min_threshold,
   imageFile: row.image_file ?? null,
+  imageUrl: row.image_file ? `/api/products/${row.sku}/image` : null,
 });
 
 const PRODUCT_V1_SELECT = `SELECT sku, name, category, unit, price, cost_price, barcode, min_threshold, image_file,
@@ -47,6 +50,46 @@ const PRODUCT_V1_SELECT = `SELECT sku, name, category, unit, price, cost_price, 
  FROM products`;
 
 const STATUS_VALUES = ['ACTIVE', 'INACTIVE'];
+
+/** Nhận alias `sellingPrice` tương đương `price` (ưu tiên `price` nếu có). */
+const pickPriceInput = (body = {}) =>
+  body.price !== undefined && body.price !== null && body.price !== ''
+    ? body.price
+    : body.sellingPrice;
+
+/** Nhận alias `status` (ACTIVE | INACTIVE), kiểm tra hợp lệ. */
+const parseStatusInput = (body, fields, fallback) => {
+  if (body.status === undefined || body.status === null || body.status === '') return fallback;
+  const status = typeof body.status === 'string' ? body.status.trim().toUpperCase() : '';
+  if (!STATUS_VALUES.includes(status)) {
+    fields.status = 'Chỉ nhận ACTIVE hoặc INACTIVE.';
+    return fallback;
+  }
+  return status;
+};
+
+/**
+ * Nhận alias `imageUrl`. Hỗ trợ dạng data URL ảnh (data:image/...;base64,...)
+ * để lưu vào products.image_base64/image_mime_type. URL thường hoặc đường dẫn ảnh
+ * được chấp nhận (không báo lỗi) và giữ nguyên ảnh hiện có.
+ */
+const parseImageAlias = (body, fields) => {
+  const raw = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+  if (!raw) return {};
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(raw);
+  if (!match) return {};
+  const mime = match[1].toLowerCase();
+  const base64 = match[2].replace(/\s+/g, '');
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) {
+    fields.imageUrl = 'Chỉ hỗ trợ ảnh JPEG, PNG hoặc WebP.';
+    return {};
+  }
+  if (base64.length > 12_000_000) {
+    fields.imageUrl = 'Ảnh quá lớn (tối đa khoảng 9 MB).';
+    return {};
+  }
+  return { imageMimeType: mime, imageBase64: base64 };
+};
 
 /** Chuẩn hoá + kiểm tra dữ liệu tạo sản phẩm (M6). */
 export const validateNewProduct = (body = {}) => {
@@ -74,7 +117,7 @@ export const validateNewProduct = (body = {}) => {
   if (capacityWeight.length > 80) fields.capacityWeight = 'Tối đa 80 ký tự.';
   if (appearanceDescription.length > 300) fields.appearanceDescription = 'Tối đa 300 ký tự.';
 
-  const rawPrice = Number(body.price);
+  const rawPrice = Number(pickPriceInput(body));
   if (!Number.isFinite(rawPrice) || rawPrice < 0) {
     fields.price = 'Giá bán phải là số không âm.';
   }
@@ -88,6 +131,9 @@ export const validateNewProduct = (body = {}) => {
   if (rawCost !== null && (!Number.isFinite(rawCost) || rawCost < 0)) {
     fields.costPrice = 'Giá nhập phải là số không âm.';
   }
+
+  const status = parseStatusInput(body, fields, 'ACTIVE');
+  const image = parseImageAlias(body, fields);
 
   if (hasFields(fields)) {
     throw badRequest('Thông tin sản phẩm không hợp lệ.', fields);
@@ -104,6 +150,8 @@ export const validateNewProduct = (body = {}) => {
     capacityWeight: capacityWeight || null,
     appearanceDescription: appearanceDescription || null,
     minThreshold: rawMin,
+    status,
+    ...image,
   };
 };
 
@@ -136,6 +184,9 @@ export const createProductV1 = async (db, _auth, body = {}) => {
       category: category.name,
       categoryId: category.id,
     });
+    if (input.status && input.status !== 'ACTIVE') {
+      await db.run('UPDATE products SET status = ? WHERE sku = ?', input.status, input.sku);
+    }
   } catch (error) {
     // Hai request tạo cùng lúc có thể vượt qua bước kiểm tra trùng → unique index chặn.
     if (error?.number === 2601 || error?.number === 2627) {
@@ -188,14 +239,18 @@ export const validateProductUpdate = (body = {}) => {
   }
 
   let price;
-  if (body.price !== undefined && body.price !== null && body.price !== '') {
-    const rawPrice = Number(body.price);
+  const priceInput = pickPriceInput(body);
+  if (priceInput !== undefined && priceInput !== null && priceInput !== '') {
+    const rawPrice = Number(priceInput);
     if (!Number.isFinite(rawPrice) || rawPrice < 0) {
       fields.price = 'Giá bán phải là số không âm.';
     } else {
       price = Math.round(rawPrice);
     }
   }
+
+  const status = parseStatusInput(body, fields, undefined);
+  const image = parseImageAlias(body, fields);
 
   if (hasFields(fields)) {
     throw badRequest('Thông tin sản phẩm không hợp lệ.', fields);
@@ -211,6 +266,8 @@ export const validateProductUpdate = (body = {}) => {
     minThreshold: rawMin,
     costPrice,
     price,
+    status,
+    ...image,
   };
 };
 
@@ -261,7 +318,9 @@ export const updateProductV1 = async (db, auth, sku, body = {}) => {
       capacityWeight: input.capacityWeight,
       appearanceDescription: input.appearanceDescription,
       minThreshold: input.minThreshold,
-      ...(imageBase64 ? { imageBase64, imageMimeType } : {}),
+      ...(input.imageBase64
+        ? { imageBase64: input.imageBase64, imageMimeType: input.imageMimeType }
+        : {}),
     });
   } catch (error) {
     if (error?.number === 2601 || error?.number === 2627) {
@@ -275,6 +334,9 @@ export const updateProductV1 = async (db, auth, sku, body = {}) => {
   }
   if (input.price !== undefined) {
     await updateProductPrice(db, productSku, input.price);
+  }
+  if (input.status !== undefined) {
+    await db.run('UPDATE products SET status = ? WHERE sku = ?', input.status, productSku);
   }
 
   const row = await db.get(`${PRODUCT_V1_SELECT} WHERE sku = ?`, productSku);
@@ -305,6 +367,14 @@ export const PRODUCT_RELATED_QUERIES = [
 
 /** Đếm dữ liệu đang tham chiếu tới sản phẩm (tồn kho, đơn, phiếu kho...). */
 export const countProductRelatedData = async (db, sku) => {
+  if (db?.databaseName === 'StoreCatalogDB') {
+    const qs = `?sku=${encodeURIComponent(sku)}`;
+    const [invUsage, ordUsage] = await Promise.all([
+      callInternalService({ service: 'inventory', method: 'GET', path: `/internal/inventories/product-usage${qs}`, caller: 'catalog-service' }),
+      callInternalService({ service: 'order', method: 'GET', path: `/internal/orders/product-usage${qs}`, caller: 'catalog-service' }),
+    ]);
+    return Number(invUsage?.count ?? 0) + Number(ordUsage?.count ?? 0);
+  }
   let total = 0;
   for (const [, sql] of PRODUCT_RELATED_QUERIES) {
     const params = sql.includes('OR') ? [sku, sku] : [sku];
@@ -390,6 +460,7 @@ export const registerCatalogV1Routes = (router) => {
       const keyword = asText(query.keyword);
       const barcode = asText(query.barcode);
       const category = asText(query.category || query.categoryId);
+      const categoryId = asText(query.categoryId);
       const status = asText(query.status).toUpperCase();
 
       const where = [];
@@ -403,7 +474,10 @@ export const registerCatalogV1Routes = (router) => {
         where.push('barcode = ?');
         params.push(barcode);
       }
-      if (category) {
+      if (categoryId) {
+        where.push('category_id = ?');
+        params.push(categoryId);
+      } else if (category) {
         where.push('category = ?');
         params.push(category);
       }
@@ -421,7 +495,7 @@ export const registerCatalogV1Routes = (router) => {
       const total = countRow?.total ?? 0;
 
       const rows = await db.all(
-        `SELECT sku, name, category, unit, price, cost_price, barcode, min_threshold, image_file,
+        `SELECT sku, name, category, category_id, unit, price, cost_price, barcode, min_threshold, image_file,
                 COALESCE(status, N'ACTIVE') AS status
          FROM products ${clause}
          ORDER BY sku
@@ -547,6 +621,46 @@ export const registerCatalogV1Routes = (router) => {
     '/api/v1/products/:productId',
     async ({ db, auth, params }) => deleteProductV1(db, auth, params.productId),
     { permission: 'products' }
+  );
+
+  // INTERNAL: GET /internal/products — danh sách toàn bộ sản phẩm cho Inventory Service
+  router.get(
+    '/internal/products',
+    async ({ db }) => {
+      const rows = await db.all(
+        `SELECT sku, name, category, category_id, unit, price, cost_price, barcode,
+                capacity_weight, appearance_description, min_threshold, image_file,
+                COALESCE(status, N'ACTIVE') AS status
+         FROM products
+         ORDER BY sku`
+      );
+      return {
+        data: rows.map((row) => ({
+          ...mapProductV1(row),
+          categoryId: row.category_id ?? null,
+          capacityWeight: row.capacity_weight ?? null,
+          appearanceDescription: row.appearance_description ?? null,
+        })),
+      };
+    },
+    { internal: true }
+  );
+
+  // INTERNAL: PATCH /internal/products/:sku/cost-price — Inventory Service đồng bộ giá nhập mới nhất
+  router.patch(
+    '/internal/products/:sku/cost-price',
+    async ({ db, params, req }) => {
+      const sku = asText(params.sku);
+      const body = await readJsonBody(req);
+      const costPrice = body.costPrice === null ? null : Math.round(Number(body.costPrice));
+      if (!sku) throw badRequest('Thiếu mã SKU.');
+      if (costPrice !== null && (!Number.isFinite(costPrice) || costPrice < 0)) {
+        throw badRequest('costPrice không hợp lệ.');
+      }
+      await updateProductCostPrice(db, sku, costPrice);
+      return { data: { sku, costPrice } };
+    },
+    { internal: true }
   );
 
   // INTERNAL: POST /internal/products/batch — Order Service lấy giá bán chuẩn tại thời điểm thanh toán (BR-OD-02)

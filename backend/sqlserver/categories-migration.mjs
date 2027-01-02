@@ -11,10 +11,11 @@ export const ensureCategoriesSchema = async (pool) => {
     IF OBJECT_ID(N'dbo.categories', N'U') IS NULL
     BEGIN
       CREATE TABLE dbo.categories (
-        id         NVARCHAR(20) NOT NULL CONSTRAINT PK_categories PRIMARY KEY,
-        name       NVARCHAR(50) NOT NULL,
-        created_at DATETIME2(0) NOT NULL CONSTRAINT DF_categories_created DEFAULT SYSDATETIME(),
-        updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_categories_updated DEFAULT SYSDATETIME()
+        id          NVARCHAR(20) NOT NULL CONSTRAINT PK_categories PRIMARY KEY,
+        name        NVARCHAR(50) NOT NULL,
+        description NVARCHAR(200) NULL,
+        created_at  DATETIME2(0) NOT NULL CONSTRAINT DF_categories_created DEFAULT SYSUTCDATETIME(),
+        updated_at  DATETIME2(0) NOT NULL CONSTRAINT DF_categories_updated DEFAULT SYSUTCDATETIME()
       );
     END;
 
@@ -39,6 +40,9 @@ export const ensureCategoriesSchema = async (pool) => {
       SELECT 1 FROM dbo.categories c
       WHERE LOWER(c.name) = LOWER(src.name)
     );
+
+    IF COL_LENGTH(N'dbo.categories', N'description') IS NULL
+      ALTER TABLE dbo.categories ADD description NVARCHAR(200) NULL;
 
     IF COL_LENGTH(N'dbo.products', N'category_id') IS NULL
       ALTER TABLE dbo.products ADD category_id NVARCHAR(20) NULL;

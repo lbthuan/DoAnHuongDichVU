@@ -27,6 +27,10 @@ export const registerUsersV1Routes = (router) => {
     ({ db, auth, query }) =>
       staffService.list(db, auth, {
         branchId: asText(query.storeId) || asText(query.branchId) || undefined,
+        role: asText(query.role) || undefined,
+        keyword: asText(query.keyword) || asText(query.q) || undefined,
+        page: query.page,
+        size: query.size,
       }),
     STAFF
   );
@@ -44,6 +48,13 @@ export const registerUsersV1Routes = (router) => {
   );
 
   router.patch(
+    '/api/v1/users/:id',
+    async ({ db, auth, params, req }) =>
+      staffService.update(db, auth, params.id, await readJsonBody(req)),
+    STAFF
+  );
+
+  router.put(
     '/api/v1/users/:id',
     async ({ db, auth, params, req }) =>
       staffService.update(db, auth, params.id, await readJsonBody(req)),

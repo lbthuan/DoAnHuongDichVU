@@ -3,7 +3,7 @@
  * - Phục vụ 10 API REST /api/v1/loyalty/* và API nội bộ validate/use voucher.
  * - Lắng nghe sự kiện bất đồng bộ `order.completed` qua RabbitMQ để tự động cộng điểm & nâng hạng thẻ.
  */
-import { ensurePosAndLoyaltySchema } from '../../sqlserver/pos-loyalty-migration.mjs';
+import { ensureLoyaltyOnlySchema } from '../../sqlserver/pos-loyalty-migration.mjs';
 import { config } from '../../src/config.mjs';
 import { getPool } from '../../src/db/connection.mjs';
 import { registerServiceRoutes } from '../../src/routes/index.mjs';
@@ -13,7 +13,7 @@ import { startLoyaltyOrderConsumer } from '../../src/v1/rabbitmq.mjs';
 
 try {
   const pool = await getPool();
-  await ensurePosAndLoyaltySchema(pool);
+  await ensureLoyaltyOnlySchema(pool);
 } catch (err) {
   console.warn('[loyalty] Chưa áp dụng được migration tự động:', err.message);
 }

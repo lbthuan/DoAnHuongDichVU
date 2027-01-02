@@ -1,14 +1,15 @@
 /**
  * Kết nối RabbitMQ cho giao tiếp sự kiện bất đồng bộ (Đặc tả mục 4):
- *   Topic Exchange : soa.events (durable)
- *   Routing Key    : order.completed
- *   Loyalty Queue  : loyalty.order.completed (durable)
+ *   Topic Exchange    : soa.events (durable)
+ *   Routing Key       : order.completed
+ *   Loyalty Queue     : loyalty.order.completed (durable)
+ *   Integration Queue : integration.order.completed (durable)
  *
  * Hỗ trợ cơ chế tự chịu lỗi (Service Autonomy - NFR-02):
  * - Khi RabbitMQ đang chạy: phát/nhận message qua AMQP 0-9-1 (`amqplib`) với manual ack.
  * - Khi môi trường dev chưa bật RabbitMQ container: Order Service không bị lỗi thanh toán
  *   (UC-10 7a), tự động chuyển tiếp sự kiện bất đồng bộ sang endpoint nội bộ của Loyalty
- *   và định kỳ thử kết nối lại RabbitMQ ở nền.
+ *   và Integration, đồng thời định kỳ thử kết nối lại RabbitMQ ở nền.
  */
 import amqplib from 'amqplib';
 import { config } from '../config.mjs';
@@ -17,6 +18,7 @@ import { callInternalService } from './httpClient.mjs';
 export const EXCHANGE_NAME = 'soa.events';
 export const ORDER_COMPLETED_ROUTING_KEY = 'order.completed';
 export const LOYALTY_ORDER_QUEUE = 'loyalty.order.completed';
+export const INTEGRATION_ORDER_QUEUE = 'integration.order.completed';
 
 let pubConnection = null;
 let pubChannel = null;
@@ -50,6 +52,8 @@ const ensurePublisherChannel = async () => {
       await ch.assertExchange(EXCHANGE_NAME, 'topic', { durable: true });
       await ch.assertQueue(LOYALTY_ORDER_QUEUE, { durable: true });
       await ch.bindQueue(LOYALTY_ORDER_QUEUE, EXCHANGE_NAME, ORDER_COMPLETED_ROUTING_KEY);
+      await ch.assertQueue(INTEGRATION_ORDER_QUEUE, { durable: true });
+      await ch.bindQueue(INTEGRATION_ORDER_QUEUE, EXCHANGE_NAME, ORDER_COMPLETED_ROUTING_KEY);
       pubConnection = conn;
       pubChannel = ch;
       console.log(`  [rabbitmq:order] Đã kết nối RabbitMQ (${config.rabbitmqUrl})`);
@@ -108,16 +112,30 @@ export const publishOrderCompletedEvent = async (eventPayload) => {
         `[rabbitmq:fallback] Chưa gửi được order.completed sang Loyalty (${eventPayload.orderId}): ${err.message}`
       );
     });
+
+    callInternalService({
+      service: 'integration',
+      method: 'POST',
+      path: '/internal/integrations/events/order-completed',
+      body: eventPayload,
+      caller: 'order-event-fallback',
+      traceId: eventPayload.traceId,
+      idempotencyKey: eventPayload.idempotencyKey || eventPayload.eventId,
+    }).catch((err) => {
+      console.error(
+        `[rabbitmq:fallback] Chưa gửi được order.completed sang Integration (${eventPayload.orderId}): ${err.message}`
+      );
+    });
   });
 
   return { transport: 'async-fallback', published: true };
 };
 
 /**
- * Khởi động Consumer của Loyalty Service lắng nghe queue `loyalty.order.completed`.
+ * Helper khởi động AMQP consumer dùng chung cho các service lắng nghe `order.completed`.
  * Tự động kết nối lại mỗi 15 giây nếu RabbitMQ khởi động sau service.
  */
-export const startLoyaltyOrderConsumer = (onOrderCompleted) => {
+const startOrderQueueConsumer = ({ tag, queueName, onOrderCompleted }) => {
   let stopped = false;
   let activeConn = null;
   let activeChannel = null;
@@ -151,22 +169,22 @@ export const startLoyaltyOrderConsumer = (onOrderCompleted) => {
       const ch = await conn.createChannel();
       activeChannel = ch;
       await ch.assertExchange(EXCHANGE_NAME, 'topic', { durable: true });
-      await ch.assertQueue(LOYALTY_ORDER_QUEUE, { durable: true });
-      await ch.bindQueue(LOYALTY_ORDER_QUEUE, EXCHANGE_NAME, ORDER_COMPLETED_ROUTING_KEY);
+      await ch.assertQueue(queueName, { durable: true });
+      await ch.bindQueue(queueName, EXCHANGE_NAME, ORDER_COMPLETED_ROUTING_KEY);
       await ch.prefetch(10);
 
       console.log(
-        `  [rabbitmq:loyalty] Đang lắng nghe sự kiện "${ORDER_COMPLETED_ROUTING_KEY}" trên queue "${LOYALTY_ORDER_QUEUE}"`
+        `  [rabbitmq:${tag}] Đang lắng nghe sự kiện "${ORDER_COMPLETED_ROUTING_KEY}" trên queue "${queueName}"`
       );
 
-      await ch.consume(LOYALTY_ORDER_QUEUE, async (msg) => {
+      await ch.consume(queueName, async (msg) => {
         if (!msg) return;
         try {
           const payload = JSON.parse(msg.content.toString('utf8'));
           await onOrderCompleted(payload);
           ch.ack(msg);
         } catch (err) {
-          console.error('[rabbitmq:loyalty] Lỗi xử lý sự kiện order.completed:', err.message);
+          console.error(`[rabbitmq:${tag}] Lỗi xử lý sự kiện order.completed:`, err.message);
           const redelivered = !!msg.fields?.redelivered;
           // Tránh vòng lặp vô hạn nếu payload hỏng; thử lại 1 lần nếu lỗi tạm thời.
           ch.nack(msg, false, !redelivered);
@@ -174,7 +192,7 @@ export const startLoyaltyOrderConsumer = (onOrderCompleted) => {
       });
     } catch (err) {
       warnBrokerOnce(
-        'consumer',
+        `${tag}-consumer`,
         `Chưa kết nối được RabbitMQ tại ${config.rabbitmqUrl} (${err.message}). Sẽ tự thử lại ở nền.`
       );
       scheduleReconnect();
@@ -188,7 +206,25 @@ export const startLoyaltyOrderConsumer = (onOrderCompleted) => {
     if (reconnectTimer) clearTimeout(reconnectTimer);
     if (activeChannel) activeChannel.close().catch(() => {});
     if (activeConn) activeConn.close().catch(() => {});
-    if (pubChannel) pubChannel.close().catch(() => {});
-    if (pubConnection) pubConnection.close().catch(() => {});
   };
 };
+
+/**
+ * Khởi động Consumer của Loyalty Service lắng nghe queue `loyalty.order.completed`.
+ */
+export const startLoyaltyOrderConsumer = (onOrderCompleted) =>
+  startOrderQueueConsumer({
+    tag: 'loyalty',
+    queueName: LOYALTY_ORDER_QUEUE,
+    onOrderCompleted,
+  });
+
+/**
+ * Khởi động Consumer của Integration Service lắng nghe queue `integration.order.completed`.
+ */
+export const startIntegrationOrderConsumer = (onOrderCompleted) =>
+  startOrderQueueConsumer({
+    tag: 'integration',
+    queueName: INTEGRATION_ORDER_QUEUE,
+    onOrderCompleted,
+  });

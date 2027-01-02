@@ -43,6 +43,14 @@ export interface PromotionQuery {
   size?: number;
 }
 
+export interface LoyaltyConfig {
+  pointsPerAmount: number;
+  silverThreshold: number;
+  goldThreshold: number;
+  platinumThreshold: number;
+  updatedAt?: string | null;
+}
+
 export const listPromotions = async (
   query: PromotionQuery = {}
 ): Promise<{ items: Promotion[]; page: number; size: number; total: number }> => {
@@ -88,4 +96,19 @@ export const deactivatePromotion = async (promotionId: string): Promise<void> =>
   await requestV1(`/api/v1/loyalty/promotions/${encodeURIComponent(promotionId)}`, {
     method: 'DELETE',
   });
+};
+
+export const getLoyaltyConfig = async (): Promise<LoyaltyConfig> => {
+  const res = await requestV1<LoyaltyConfig>('/api/v1/loyalty/config');
+  return res.data;
+};
+
+export const updateLoyaltyConfig = async (
+  input: Omit<LoyaltyConfig, 'updatedAt'>
+): Promise<LoyaltyConfig> => {
+  const res = await requestV1<LoyaltyConfig>('/api/v1/loyalty/config', {
+    method: 'PUT',
+    body: input,
+  });
+  return res.data;
 };

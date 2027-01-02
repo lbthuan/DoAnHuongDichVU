@@ -1,4 +1,6 @@
 import { newId } from '../utils/ids.mjs';
+import { callInternalService } from '../v1/httpClient.mjs';
+import { isSeparatedSoaDb } from '../v1/crossServiceLookup.mjs';
 
 const mapNotification = (row) => ({
   id: row.id,
@@ -21,7 +23,7 @@ export const insertNotification = async (db, userId, notification) =>
      INSERT INTO notifications
        (id, recipient_user_id, type, title, message, target_path,
         entity_type, entity_id, idempotency_key, is_read, read_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, SYSDATETIME())`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, SYSUTCDATETIME())`,
     userId,
     notification.idempotencyKey,
     newId('n'),
@@ -82,7 +84,7 @@ export const listNotifications = async (db, userId, limit) => {
 export const markNotificationRead = async (db, userId, notificationId) => {
   await db.run(
     `UPDATE dbo.notifications
-     SET is_read = 1, read_at = COALESCE(read_at, SYSDATETIME())
+     SET is_read = 1, read_at = COALESCE(read_at, SYSUTCDATETIME())
      WHERE id = ? AND recipient_user_id = ?`,
     notificationId,
     userId
@@ -96,7 +98,7 @@ export const markNotificationRead = async (db, userId, notificationId) => {
 
 export const markAllNotificationsRead = async (db, userId) =>
   db.run(
-    `UPDATE dbo.notifications SET is_read = 1, read_at = SYSDATETIME()
+    `UPDATE dbo.notifications SET is_read = 1, read_at = SYSUTCDATETIME()
      WHERE recipient_user_id = ? AND is_read = 0`,
     userId
   );
@@ -122,7 +124,7 @@ export const purgeReadNotifications = async (db, retention, batchSize) => {
   if (entries.length === 0) return 0;
 
   const conditions = entries
-    .map(() => '(type = ? AND read_at < DATEADD(DAY, -?, SYSDATETIME()))')
+    .map(() => '(type = ? AND read_at < DATEADD(DAY, -?, SYSUTCDATETIME()))')
     .join(' OR ');
   const values = entries.flatMap(([type, days]) => [type, days]);
 
@@ -136,6 +138,16 @@ export const purgeReadNotifications = async (db, retention, batchSize) => {
 };
 /** Fan-out một sự kiện tới nhân viên đang hoạt động thuộc các chi nhánh liên quan. */
 export const notifyBranchMembers = async (db, branchIds, notification) => {
+  if (isSeparatedSoaDb(db, 'StoreIdentityDB')) {
+    const res = await callInternalService({
+      service: 'identity',
+      method: 'POST',
+      path: '/internal/notifications/dispatch',
+      body: { mode: 'branchMembers', branchIds, notification },
+      caller: db?.databaseName || 'internal',
+    });
+    return Number(res?.count ?? 0);
+  }
   const scopedBranchIds = [...new Set(branchIds.filter(Boolean))];
   if (scopedBranchIds.length === 0) return 0;
 
@@ -171,6 +183,16 @@ export const notifyBranchMembers = async (db, branchIds, notification) => {
 
 /** Gửi cảnh báo hạn dùng cho nhân viên chi nhánh và Admin hệ thống. */
 export const notifyBranchMembersAndAdmins = async (db, branchId, notification) => {
+  if (isSeparatedSoaDb(db, 'StoreIdentityDB')) {
+    const res = await callInternalService({
+      service: 'identity',
+      method: 'POST',
+      path: '/internal/notifications/dispatch',
+      body: { mode: 'branchMembersAndAdmins', branchId, notification },
+      caller: db?.databaseName || 'internal',
+    });
+    return Number(res?.count ?? 0);
+  }
   const recipients = await db.all(
     `SELECT DISTINCT a.user_id
      FROM accounts a
