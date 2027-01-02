@@ -44,13 +44,21 @@ export const transferCodeExists = async (db, code) =>
   !!(await db.get('SELECT id FROM stock_transfers WHERE lower(code) = lower(?)', code));
 
 /** Lọc theo chi nhánh (gửi hoặc nhận), loại phiếu, trạng thái. */
-export const listTransfers = async (db, { branchId, type, status }) => {
+export const listTransfers = async (db, { branchId, type, status, direction, page, size } = {}) => {
   const where = [];
   const params = [];
 
   if (branchId) {
-    where.push('(t.to_branch_id = ? OR t.from_branch_id = ?)');
-    params.push(branchId, branchId);
+    if (direction === 'IN') {
+      where.push('t.to_branch_id = ?');
+      params.push(branchId);
+    } else if (direction === 'OUT') {
+      where.push('t.from_branch_id = ?');
+      params.push(branchId);
+    } else {
+      where.push('(t.to_branch_id = ? OR t.from_branch_id = ?)');
+      params.push(branchId, branchId);
+    }
   }
   if (type) {
     where.push('t.type = ?');
@@ -62,27 +70,46 @@ export const listTransfers = async (db, { branchId, type, status }) => {
   }
 
   const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-  const rows = await db.all(
-    `SELECT t.*, fb.name AS from_branch_name, tb.name AS to_branch_name
+
+  const countRow = await db.get(
+    `SELECT COUNT(*) AS total FROM stock_transfers t ${clause}`,
+    ...params
+  );
+  const total = Number(countRow?.total ?? 0);
+
+  const usePaging = page !== undefined && size !== undefined && Number.isInteger(Number(page)) && Number(page) > 0 && Number.isInteger(Number(size)) && Number(size) > 0;
+  const p = usePaging ? Number(page) : null;
+  const s = usePaging ? Math.min(Number(size), 100) : null;
+
+  let sql = `SELECT t.*, fb.name AS from_branch_name, tb.name AS to_branch_name
      FROM stock_transfers t
      LEFT JOIN branches fb ON fb.id = t.from_branch_id
      JOIN branches tb ON tb.id = t.to_branch_id
-     ${clause} ORDER BY t.created_at DESC, t.id DESC`,
-    ...params
-  );
+     ${clause} ORDER BY t.created_at DESC, t.id DESC`;
+  const pagingParams = [...params];
+  if (usePaging) {
+    const offset = (p - 1) * s;
+    sql += ' OFFSET ? ROWS FETCH NEXT ? ROWS ONLY';
+    pagingParams.push(offset, s);
+  }
+  const rows = await db.all(sql, ...pagingParams);
 
-  if (rows.length === 0) return [];
+  if (rows.length === 0) {
+    return { rows: [], total };
+  }
+
   const ids = rows.map((row) => row.id);
   const placeholders = ids.map(() => '?').join(', ');
   const [itemRows, shortageRows] = await Promise.all([
     db.all(`SELECT * FROM stock_transfer_items WHERE transfer_id IN (${placeholders}) ORDER BY id`, ...ids),
     db.all(`SELECT * FROM stock_transfer_shortage_lines WHERE transfer_id IN (${placeholders}) ORDER BY item_id`, ...ids),
   ]);
-  return rows.map((row) => mapTransfer(
+  const mapped = rows.map((row) => mapTransfer(
     row,
     itemRows.filter((item) => item.transfer_id === row.id).map(mapTransferItem),
     shortageRows.filter((line) => line.transfer_id === row.id).map(mapShortageLine)
   ));
+  return { rows: mapped, total };
 };
 
 export const insertTransfer = async (db, note) => {

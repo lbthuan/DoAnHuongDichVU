@@ -78,9 +78,52 @@ const resolveTarget = (pathname) => {
   return null;
 };
 
-const probe = (port) =>
-  new Promise((resolve) => {
-    const request = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 400 }, (response) => {
+const serviceHost = (service) => config.serviceHosts?.[service] ?? '127.0.0.1';
+
+/** Rate limit in-memory (sliding window) cho API công khai, theo IP + X-Client-Platform. */
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX = 60;
+const rateBuckets = new Map();
+
+const clientIp = (req) =>
+  (req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() ||
+  req.socket?.remoteAddress ||
+  'unknown';
+
+const isPublicRateLimitedPath = (pathname, method) =>
+  method === 'POST' &&
+  (pathname === '/api/v1/auth/login' ||
+    pathname === '/api/v1/auth/refresh' ||
+    pathname === '/api/auth/login');
+
+const checkRateLimit = (req, pathname, method) => {
+  if (!isPublicRateLimitedPath(pathname, method)) return null;
+  const platform =
+    (req.headers['x-client-platform'] ?? 'unknown').toString().trim().toLowerCase() || 'unknown';
+  const key = `${clientIp(req)}|${platform}`;
+  const now = Date.now();
+  const windowStart = now - RATE_LIMIT_WINDOW_MS;
+  const bucket = (rateBuckets.get(key) ?? []).filter((ts) => ts > windowStart);
+  if (bucket.length >= RATE_LIMIT_MAX) {
+    rateBuckets.set(key, bucket);
+    return RATE_LIMIT_WINDOW_MS - (now - bucket[0]);
+  }
+  bucket.push(now);
+  rateBuckets.set(key, bucket);
+  // Dọn key cũ thỉnh thoảng để map không phình.
+  if (rateBuckets.size > 5000) {
+    for (const [k, v] of rateBuckets) {
+      if (!v.length || v[v.length - 1] <= windowStart) rateBuckets.delete(k);
+    }
+  }
+  return null;
+};
+
+const probe = (service) => {
+  const host = serviceHost(service);
+  const port = config.servicePorts[service];
+  return new Promise((resolve) => {
+    const request = http.get({ host, port, path: '/health', timeout: 400 }, (response) => {
       response.resume();
       resolve(response.statusCode === 200 ? 'up' : `http-${response.statusCode}`);
     });
@@ -90,14 +133,17 @@ const probe = (port) =>
     });
     request.on('error', () => resolve('down'));
   });
+};
 
 const proxy = (req, res, target, search) => {
   const port = config.servicePorts[target.service];
+  const host = serviceHost(target.service);
   const headers = { ...req.headers };
-  headers.host = `127.0.0.1:${port}`;
+  headers.host = `${host}:${port}`;
   headers['x-forwarded-by'] = 'api-gateway';
   headers['x-forwarded-for'] = req.headers['x-forwarded-for'] ?? req.socket?.remoteAddress ?? '';
-  headers['x-trace-id'] = req.headers['x-trace-id'] ?? `trc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  headers['x-trace-id'] =
+    req.headers['x-trace-id'] ?? `trc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
   headers['x-client-platform'] = req.headers['x-client-platform'] ?? 'unknown';
 
   // Chặn client bên ngoài giả mạo header nội bộ X-User-Id / X-User-Role / X-Store-Id (FR-GW-02, BR-OD-04)
@@ -124,7 +170,7 @@ const proxy = (req, res, target, search) => {
   }
 
   const upstream = http.request(
-    { host: '127.0.0.1', port, method: req.method, path: `${target.path}${search}`, headers },
+    { host, port, method: req.method, path: `${target.path}${search}`, headers },
     (response) => {
       res.writeHead(response.statusCode ?? 502, response.headers);
       response.pipe(res);
@@ -168,21 +214,30 @@ const handle = async (req, res) => {
   try {
     url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
   } catch {
-    sendJson(res, 400, { success: false, error: { code: 'VALIDATION_ERROR', message: 'Đường dẫn không hợp lệ.' } }, origin);
+    sendJson(
+      res,
+      400,
+      { success: false, error: { code: 'VALIDATION_ERROR', message: 'Đường dẫn không hợp lệ.' } },
+      origin
+    );
     return;
   }
   const { pathname } = url;
 
   // Health của gateway: trạng thái gateway + 7 service nội bộ.
   if ((pathname === '/health' || pathname === '/api/health') && method === 'GET') {
-    const entries = Object.entries(config.servicePorts);
+    const entries = Object.keys(config.servicePorts);
     const statuses = await Promise.all(
-      entries.map(async ([service, port]) => [service, { port, status: await probe(port) }])
+      entries.map(async (service) => [
+        service,
+        { port: config.servicePorts[service], status: await probe(service) },
+      ])
     );
     const services = Object.fromEntries(statuses);
     const allUp = statuses.every(([, info]) => info.status === 'up');
-    sendSuccess(
+    sendJson(
       res,
+      200,
       {
         data: {
           status: allUp ? 'ok' : 'degraded',
@@ -190,6 +245,7 @@ const handle = async (req, res) => {
           uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
           services,
         },
+        error: null,
       },
       origin
     );
@@ -206,7 +262,11 @@ const handle = async (req, res) => {
           architecture: 'SOA — API Gateway + 7 service nội bộ',
           version: '1.0.0',
           database: config.databaseLabel,
-          services: Object.entries(config.servicePorts).map(([service, port]) => ({ service, port })),
+          services: Object.entries(config.servicePorts).map(([service, port]) => ({
+            service,
+            host: serviceHost(service),
+            port,
+          })),
           endpoints: ENDPOINTS,
         },
       },
@@ -217,7 +277,12 @@ const handle = async (req, res) => {
 
   const target = resolveTarget(pathname);
   if (!target) {
-    sendJson(res, 404, { success: false, error: { code: 'NOT_FOUND', message: 'Không tìm thấy endpoint.' } }, origin);
+    sendJson(
+      res,
+      404,
+      { success: false, error: { code: 'NOT_FOUND', message: 'Không tìm thấy endpoint.' } },
+      origin
+    );
     return;
   }
   if (target.notImplemented) {
@@ -229,6 +294,25 @@ const handle = async (req, res) => {
         error: {
           code: 'NOT_IMPLEMENTED',
           message: `Endpoint "${pathname}" thuộc đặc tả SOA nhưng chưa được backend mở. Dùng /api/... (xem GET /api).`,
+        },
+      },
+      origin
+    );
+    return;
+  }
+
+  const retryAfterMs = checkRateLimit(req, pathname, method);
+  if (retryAfterMs !== null) {
+    const retryAfterSec = Math.max(1, Math.ceil(retryAfterMs / 1000));
+    res.setHeader('Retry-After', String(retryAfterSec));
+    sendJson(
+      res,
+      429,
+      {
+        success: false,
+        error: {
+          code: 'RATE_LIMITED',
+          message: 'Quá nhiều yêu cầu. Vui lòng thử lại sau.',
         },
       },
       origin
@@ -257,7 +341,7 @@ console.log('  Store Manager Backend — API Gateway (SOA)');
 console.log(`  → CSDL: ${config.databaseLabel}`);
 console.log('  → Service nội bộ:');
 for (const [service, port] of Object.entries(config.servicePorts)) {
-  console.log(`     • ${service.padEnd(12)} http://127.0.0.1:${port}`);
+  console.log(`     • ${service.padEnd(12)} http://${serviceHost(service)}:${port}`);
 }
 console.log('');
 console.log('  App Expo trỏ vào gateway (.env.local):');

@@ -108,8 +108,14 @@ export const list = async (db, auth, query = {}) => {
   }
   const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
 
-  const rows = await db.all(
-    `SELECT a.id, a.branch_id, b.name AS branch_name, a.status, a.note,
+  const countRow = await db.get(`SELECT COUNT(*) AS total FROM stock_audits a ${clause}`, ...params);
+  const total = Number(countRow?.total ?? 0);
+
+  const page = query.page !== undefined ? Number.parseInt(query.page, 10) : undefined;
+  const size = query.size !== undefined ? Number.parseInt(query.size, 10) : undefined;
+  const usePaging = Number.isInteger(page) && page > 0 && Number.isInteger(size) && size > 0;
+
+  let sql = `SELECT a.id, a.branch_id, b.name AS branch_name, a.status, a.note,
             a.created_by_name, a.created_at, a.closed_by_name, a.closed_at,
             (SELECT COUNT(*) FROM stock_audit_items i WHERE i.audit_id = a.id) AS item_count,
             (SELECT COUNT(*) FROM stock_audit_items i
@@ -117,10 +123,22 @@ export const list = async (db, auth, query = {}) => {
      FROM stock_audits a
      LEFT JOIN branches b ON b.id = a.branch_id
      ${clause}
-     ORDER BY a.created_at DESC, a.id DESC`,
-    ...params
-  );
-  return { data: rows.map(mapAuditRow) };
+     ORDER BY a.created_at DESC, a.id DESC`;
+  const pagingParams = [...params];
+  if (usePaging) {
+    const offset = (page - 1) * size;
+    sql += ' OFFSET ? ROWS FETCH NEXT ? ROWS ONLY';
+    pagingParams.push(offset, Math.min(size, 100));
+  }
+  const rows = await db.all(sql, ...pagingParams);
+
+  const meta = { total };
+  if (usePaging) {
+    meta.page = page;
+    meta.size = size;
+    meta.totalPages = Math.max(1, Math.ceil(total / size));
+  }
+  return { data: rows.map(mapAuditRow), meta };
 };
 
 export const getById = async (db, auth, id) => {

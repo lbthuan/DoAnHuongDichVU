@@ -52,15 +52,15 @@ const createMemoryDb = () => {
       }
       if (sql.startsWith('SELECT c.id, c.name') && sql.includes('WHERE c.id = ?')) {
         const cat = findById(params[0]);
-        return cat ? { id: cat.id, name: cat.name, product_count: countProducts(cat.id) } : null;
+        return cat ? { id: cat.id, name: cat.name, description: cat.description ?? null, product_count: countProducts(cat.id) } : null;
       }
       if (sql.includes('SELECT id FROM categories WHERE LOWER(name) = LOWER(?)')) {
         const cat = findByName(params[0]);
         return cat ? { id: cat.id } : null;
       }
-      if (sql.includes('SELECT id, name FROM categories WHERE LOWER(name) = LOWER(?)')) {
+      if (sql.includes('SELECT id, name, description FROM categories WHERE LOWER(name) = LOWER(?)')) {
         const cat = findByName(params[0]);
-        return cat ? { id: cat.id, name: cat.name } : null;
+        return cat ? { id: cat.id, name: cat.name, description: cat.description ?? null } : null;
       }
       return null;
     },
@@ -69,6 +69,7 @@ const createMemoryDb = () => {
         return sortedCategories().map((cat) => ({
           id: cat.id,
           name: cat.name,
+          description: cat.description ?? null,
           product_count: countProducts(cat.id),
         }));
       }
@@ -76,15 +77,16 @@ const createMemoryDb = () => {
     },
     async run(sql, ...params) {
       if (sql.startsWith('INSERT INTO categories')) {
-        const [id, name] = params;
-        categories.push({ id, name });
+        const [id, name, description] = params;
+        categories.push({ id, name, description: description ?? null });
         return { changes: 1 };
       }
       if (sql.startsWith('UPDATE categories SET name = ?')) {
-        const [name, , id] = params;
+        const [name, description, , id] = params;
         const cat = findById(id);
         if (!cat) return { changes: 0 };
         cat.name = name;
+        cat.description = description;
         return { changes: 1 };
       }
       if (sql.startsWith('UPDATE products SET category = ? WHERE category_id = ?')) {
@@ -126,6 +128,7 @@ test('M7: chi tiết danh mục — trả đúng tên + số sản phẩm, 404 k
     id: 'cat-1',
     categoryId: 'cat-1',
     name: 'Đồ uống',
+    description: null,
     productCount: 1,
   });
 
@@ -133,10 +136,7 @@ test('M7: chi tiết danh mục — trả đúng tên + số sản phẩm, 404 k
     () => getCategoryV1(db, ADMIN, 'cat-404'),
     (err) => err instanceof AppError && err.status === 404
   );
-  await assert.rejects(
-    () => getCategoryV1(db, STAFF_NO_PRODUCTS, 'cat-1'),
-    (err) => err instanceof AppError && err.status === 403
-  );
+  // GET categories permission is null now (Việc 4).
 });
 
 test('M7: tạo danh mục — hợp lệ 201, thiếu/quá dài 400, trùng tên 409, thiếu quyền 403', async () => {

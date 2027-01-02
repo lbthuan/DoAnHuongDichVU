@@ -285,6 +285,19 @@ export const registerAuthV1Routes = (router) => {
       const payload = verifyToken(refreshToken);
       if (!payload?.sub) throw unauthorized('Refresh token không hợp lệ hoặc đã hết hạn.');
 
+      if (payload.sessionId) {
+        const session = await db
+          .get(
+            'SELECT logout_at FROM user_sessions WHERE id = ? AND user_id = ?',
+            payload.sessionId,
+            payload.sub
+          )
+          .catch(() => null);
+        if (session?.logout_at) {
+          throw unauthorized('Phiên đăng nhập đã được đăng xuất.');
+        }
+      }
+
       const account = await findAccountByUserId(db, payload.sub);
       if (!account) throw unauthorized('Tài khoản không tồn tại.');
       const staff = account.staff_id ? await findStaffRow(db, account.staff_id) : null;

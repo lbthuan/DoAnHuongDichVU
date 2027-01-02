@@ -52,6 +52,9 @@ CREATE TABLE dbo.branches (
   id             NVARCHAR(20)  NOT NULL CONSTRAINT PK_branches PRIMARY KEY,
   name           NVARCHAR(100) NOT NULL,
   address        NVARCHAR(200) NOT NULL,
+  phone          NVARCHAR(20)  NULL,
+  lat            FLOAT         NULL,
+  lng            FLOAT         NULL,
   is_main_branch BIT           NOT NULL CONSTRAINT DF_branches_main DEFAULT 0,
   CONSTRAINT CK_branches_main CHECK (is_main_branch IN (0, 1))
 );
@@ -60,6 +63,17 @@ GO
 -- ---------------------------------------------------------------------
 --  Sản phẩm (giá VND, ngưỡng cảnh báo sắp hết, file ảnh theo SKU)
 -- ---------------------------------------------------------------------
+CREATE TABLE dbo.categories (
+  id          NVARCHAR(20) NOT NULL CONSTRAINT PK_categories PRIMARY KEY,
+  name        NVARCHAR(50) NOT NULL,
+  description NVARCHAR(200) NULL,
+  created_at  DATETIME2(0) NOT NULL CONSTRAINT DF_categories_created DEFAULT SYSDATETIME(),
+  updated_at  DATETIME2(0) NOT NULL CONSTRAINT DF_categories_updated DEFAULT SYSDATETIME()
+);
+GO
+CREATE UNIQUE INDEX ux_categories_name ON dbo.categories(name);
+GO
+
 CREATE TABLE dbo.products (
   sku           NVARCHAR(20)  NOT NULL CONSTRAINT PK_products PRIMARY KEY,
   name          NVARCHAR(200) NOT NULL,
@@ -298,7 +312,7 @@ CREATE TABLE dbo.accounts (
   branch_id     NVARCHAR(20)  NULL,
   CONSTRAINT FK_accounts_staff FOREIGN KEY (staff_id) REFERENCES dbo.staff(id) ON DELETE CASCADE,
   CONSTRAINT FK_accounts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
-  CONSTRAINT CK_accounts_role CHECK (role IN (N'ADMIN', N'MANAGER', N'STAFF'))
+  CONSTRAINT CK_accounts_role CHECK (role IN (N'ADMIN', N'MANAGER', N'STAFF', N'CUSTOMER'))
 );
 GO
 
@@ -325,6 +339,22 @@ GO
 -- ---------------------------------------------------------------------
 --  Thông báo theo từng tài khoản nhận
 -- ---------------------------------------------------------------------
+-- ---------------------------------------------------------------------
+--  Phiên đăng nhập (heartbeat / logout / on-duty)
+-- ---------------------------------------------------------------------
+CREATE TABLE dbo.user_sessions (
+  id              NVARCHAR(40)  NOT NULL CONSTRAINT PK_user_sessions PRIMARY KEY,
+  user_id         NVARCHAR(20)  NOT NULL,
+  store_id        NVARCHAR(20)  NULL,
+  role            NVARCHAR(20)  NOT NULL,
+  client_platform NVARCHAR(20)  NOT NULL,
+  login_at        DATETIME2(0)  NOT NULL,
+  last_active_at  DATETIME2(0)  NOT NULL,
+  logout_at       DATETIME2(0)  NULL,
+  CONSTRAINT FK_user_sessions_user FOREIGN KEY (user_id) REFERENCES dbo.accounts (user_id)
+);
+GO
+
 CREATE TABLE dbo.notifications (
   id                  NVARCHAR(40)  NOT NULL CONSTRAINT PK_notifications PRIMARY KEY,
   recipient_user_id   NVARCHAR(20)  NOT NULL,

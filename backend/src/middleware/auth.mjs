@@ -63,6 +63,15 @@ export const authenticate = async (db, req) => {
   const account = await findAccountByUserId(db, payload.sub);
   if (!account) throw unauthorized('Phiên đăng nhập không còn hiệu lực.');
 
+  if (payload.sessionId) {
+    const session = await db
+      .get('SELECT logout_at FROM user_sessions WHERE id = ? AND user_id = ?', payload.sessionId, payload.sub)
+      .catch(() => null);
+    if (session?.logout_at) {
+      throw unauthorized('Phiên đăng nhập đã được đăng xuất.');
+    }
+  }
+
   const staff = account.staff_id ? await findStaffRow(db, account.staff_id) : null;
   if (account.staff_id && (!staff || staff.deleted_at)) {
     throw unauthorized('Tài khoản không còn tồn tại.');
