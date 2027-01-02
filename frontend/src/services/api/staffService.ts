@@ -16,6 +16,26 @@ export interface CreateStaffInput {
   isCashier: boolean;
 }
 
+/** Map user v1 (mapStaff) về type Staff của Expo; bù các trường optional còn thiếu. */
+export const mapStaffV1 = (raw: Partial<Staff> & { id: string; branchId: string }): Staff => ({
+  id: raw.id,
+  branchId: raw.branchId,
+  branchIds: raw.branchIds ?? [raw.branchId],
+  code: raw.code ?? '',
+  name: raw.name ?? '',
+  phone: raw.phone ?? '',
+  email: raw.email ?? '',
+  role: raw.role ?? 'Nhân viên',
+  status: raw.status ?? 'ACTIVE',
+  isCashier: !!raw.isCashier,
+  ...(raw.lastActiveAt ? { lastActiveAt: raw.lastActiveAt } : {}),
+  isActive: !!raw.isActive,
+  ...(raw.joinedAt ? { joinedAt: raw.joinedAt } : {}),
+  ...(raw.lastLoginAt ? { lastLoginAt: raw.lastLoginAt } : {}),
+  ...(raw.permissions ? { permissions: raw.permissions } : {}),
+  ...(raw.lockReason ? { lockReason: raw.lockReason } : {}),
+});
+
 export const staffService = {
   async getStaff(branchId?: string): Promise<Staff[]> {
     if (USE_MOCK) {
@@ -24,10 +44,10 @@ export const staffService = {
         : MOCK_STAFF;
     }
 
-    const { data } = await requestJson<Staff[]>(SERVICE_URLS.STAFF, '/api/staff', {
-      params: { branchId },
+    const { data } = await requestJson<Staff[]>(SERVICE_URLS.STAFF, '/api/v1/users', {
+      params: { storeId: branchId },
     });
-    return data;
+    return data.map(mapStaffV1);
   },
 
   async createStaff(input: CreateStaffInput): Promise<{ staff: Staff; message?: string }> {
@@ -55,11 +75,11 @@ export const staffService = {
       };
     }
 
-    const { data, message } = await requestJson<Staff>(SERVICE_URLS.STAFF, '/api/staff', {
+    const { data, message } = await requestJson<Staff>(SERVICE_URLS.STAFF, '/api/v1/users', {
       method: 'POST',
       body: input,
     });
-    return { staff: data, message };
+    return { staff: mapStaffV1(data), message };
   },
 
   async updateStaff(
@@ -72,13 +92,13 @@ export const staffService = {
 
     const { data, message } = await requestJson<Staff>(
       SERVICE_URLS.STAFF,
-      `/api/staff/${staffId}`,
+      `/api/v1/users/${encodeURIComponent(staffId)}`,
       {
         method: 'PATCH',
         body: patch,
       }
     );
-    return { staff: data, message };
+    return { staff: mapStaffV1(data), message };
   },
 
   async updatePermissions(
@@ -91,13 +111,13 @@ export const staffService = {
 
     const { data, message } = await requestJson<Staff>(
       SERVICE_URLS.STAFF,
-      `/api/staff/${staffId}/permissions`,
+      `/api/v1/users/${encodeURIComponent(staffId)}/permissions`,
       {
         method: 'PATCH',
         body: payload,
       }
     );
-    return { staff: data, message };
+    return { staff: mapStaffV1(data), message };
   },
 
   async lockStaff(staffId: string, lockReason?: string): Promise<{ message?: string }> {
@@ -107,9 +127,9 @@ export const staffService = {
 
     const { message } = await requestJson<unknown>(
       SERVICE_URLS.STAFF,
-      `/api/staff/${staffId}/lock`,
+      `/api/v1/users/${encodeURIComponent(staffId)}/lock`,
       {
-        method: 'PATCH',
+        method: 'POST',
         body: { lockReason },
       }
     );
@@ -123,8 +143,8 @@ export const staffService = {
 
     const { message } = await requestJson<unknown>(
       SERVICE_URLS.STAFF,
-      `/api/staff/${staffId}/unlock`,
-      { method: 'PATCH' }
+      `/api/v1/users/${encodeURIComponent(staffId)}/unlock`,
+      { method: 'POST' }
     );
     return { message };
   },
@@ -136,7 +156,7 @@ export const staffService = {
 
     const { message } = await requestJson<unknown>(
       SERVICE_URLS.STAFF,
-      `/api/staff/${staffId}/reset-password`,
+      `/api/v1/users/${encodeURIComponent(staffId)}/reset-password`,
       { method: 'POST' }
     );
     return { message };
@@ -149,7 +169,7 @@ export const staffService = {
 
     const { message } = await requestJson<unknown>(
       SERVICE_URLS.STAFF,
-      `/api/staff/${staffId}`,
+      `/api/v1/users/${encodeURIComponent(staffId)}`,
       { method: 'DELETE' }
     );
     return { message };

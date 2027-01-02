@@ -171,6 +171,12 @@ export const create = async (db, auth, body) => {
     throw badRequest('Mật khẩu đăng nhập cần ít nhất 6 ký tự.', { password: 'Tối thiểu 6 ký tự' });
   }
 
+  // Chỉ kiểm tra SMTP sau khi dữ liệu/quyền/trùng email đã hợp lệ: trùng email
+  // luôn trả 409 trước, và không tạo nhân viên khi không gửi được mail.
+  if (!isEmailConfigured()) {
+    throw new AppError(503, 'EMAIL_NOT_CONFIGURED', 'Chưa cấu hình SMTP. Hãy cấu hình email trước khi tạo tài khoản nhân viên.');
+  }
+
   const roleKey = roleKeyOf(role);
   const emailConfigured = isEmailConfigured();
   const initialPassword = rawPassword || (emailConfigured ? temporaryPassword() : generateTemporaryPassword());

@@ -11,11 +11,11 @@
  *   - GET/PUT/DELETE /api/v1/inventories/expired-disposal-drafts
  *   - GET/PUT/DELETE /api/v1/inventories/purchase-drafts
  *
- * Tuyệt đối không sửa các route /api/inventory/* của Mobile App.
+ * Toàn bộ API kho dùng /api/v1/inventories/*.
  */
 import { withTransaction } from '../db/connection.mjs';
 import { readJsonBody } from '../http/respond.mjs';
-import { canAccessBranch, effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';
+import { canAccessBranch, effectiveBranchId, hasPermission, isSystemAdmin } from '../middleware/auth.mjs';
 import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import { executeIdempotent, requireIdempotencyKey } from './idempotency.mjs';
 import {
@@ -69,7 +69,7 @@ export const mapAlertRow = (row) => {
 };
 
 export const listInventoryAlerts = async (db, auth, query = {}) => {
-  const storeId = resolveAlertStoreId(auth, query.storeId);
+  const storeId = resolveAlertStoreId(auth, asText(query.storeId) || asText(query.branchId));
   const page = clampPage(query.page);
   const size = clampSize(query.size, 50);
 
@@ -181,7 +181,7 @@ export const registerInventoryV1Routes = (router) => {
     '/api/v1/inventories',
     async ({ db, req, auth, query }) => {
       const headerStoreId = asText(req.headers['x-store-id']);
-      const requestedStore = asText(query.storeId);
+      const requestedStore = asText(query.storeId) || asText(query.branchId);
       let storeId = requestedStore || headerStoreId || auth.branchId;
 
       if (!isSystemAdmin(auth)) {
@@ -282,14 +282,29 @@ export const registerInventoryV1Routes = (router) => {
       const rows = await db.all(
         `SELECT i.id, i.branch_id, i.sku, i.quantity, i.updated_at,
                 p.name, p.category, p.unit, p.price, p.barcode, p.min_threshold,
+                p.capacity_weight, p.appearance_description,
+                latest_import.import_price AS last_import_price,
                 COALESCE(p.status, N'ACTIVE') AS product_status
          FROM inventory i
          JOIN products p ON p.sku = i.sku
+         OUTER APPLY (
+           SELECT TOP 1 sti.import_price
+           FROM stock_transfer_items sti
+           JOIN stock_transfers st ON st.id = sti.transfer_id
+           WHERE sti.item_id = i.id
+             AND sti.import_price IS NOT NULL
+             AND st.type = N'IMPORT'
+             AND st.status = N'RECEIVED'
+           ORDER BY st.created_at DESC, sti.id DESC, st.id DESC
+         ) latest_import
          ${clause}
          ORDER BY i.sku
          OFFSET ${(page - 1) * size} ROWS FETCH NEXT ${size} ROWS ONLY`,
         ...params
       );
+
+      // Giá bán chỉ trả cho tài khoản có quyền pricing.
+      const canViewPricing = await hasPermission(db, auth, 'pricing');
 
       return {
         data: rows.map((row) => ({
@@ -300,10 +315,15 @@ export const registerInventoryV1Routes = (router) => {
           name: row.name,
           category: row.category,
           unit: row.unit,
-          sellingPrice: row.price,
+          ...(canViewPricing ? { sellingPrice: row.price } : {}),
           barcode: row.barcode ?? null,
           quantity: row.quantity,
           minQuantity: row.min_threshold,
+          ...(row.last_import_price != null ? { lastImportPrice: row.last_import_price } : {}),
+          ...(row.capacity_weight ? { capacityWeight: row.capacity_weight } : {}),
+          ...(row.appearance_description
+            ? { appearanceDescription: row.appearance_description }
+            : {}),
           isLowStock: row.quantity <= row.min_threshold,
           productStatus: row.product_status,
           updatedAt: row.updated_at,

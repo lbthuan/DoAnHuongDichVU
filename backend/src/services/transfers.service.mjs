@@ -85,7 +85,7 @@ export const create = async (db, auth, body) => {
   const type = asText(body.type).toUpperCase();
   if (type && type !== 'TRANSFER') {
     throw badRequest(
-      'Chỉ tạo được phiếu chuyển kho (TRANSFER) tại endpoint này. Phiếu nhập dùng /api/purchase-receipts.',
+      'Chỉ tạo được phiếu chuyển kho (TRANSFER) tại endpoint này. Phiếu nhập dùng /api/v1/inventories/imports.',
       { type: 'Chỉ nhận TRANSFER' }
     );
   }
@@ -137,7 +137,7 @@ export const create = async (db, auth, body) => {
     }
     if (quantity > row.currentStock) {
       throw new AppError(
-        400,
+        409,
         'INSUFFICIENT_STOCK',
         `"${row.name}" chỉ còn ${row.currentStock} ${row.unit} trong kho.`,
         { [`items.${index}.quantity`]: `Tối đa ${row.currentStock}` }

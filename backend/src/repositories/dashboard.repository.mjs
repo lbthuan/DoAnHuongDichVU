@@ -43,13 +43,58 @@ export const getPeriodRanges = (period, now = new Date()) => {
   return { currentStart, currentEnd, previousStart, previousEnd: currentStart };
 };
 
+/** Lãi gộp của các đơn COMPLETED trong khoảng [from, to) — dùng chung cho dashboard legacy và báo cáo v1. */
+export const getProfitMetrics = async (db, from, to, branchId = null) => {
+  const row = await db.get(
+    `SELECT
+      COALESCE(SUM(CASE
+        WHEN COALESCE(latest_import.import_price, p.cost_price) IS NOT NULL
+        THEN CAST(oi.total AS BIGINT) -
+             CAST(COALESCE(latest_import.import_price, p.cost_price) AS BIGINT) * oi.quantity
+        ELSE 0 END), 0) AS profit_amount,
+      COALESCE(SUM(CASE
+        WHEN COALESCE(latest_import.import_price, p.cost_price) IS NULL
+        THEN 1 ELSE 0 END), 0) AS missing_cost_lines,
+      COALESCE(SUM(CASE
+        WHEN latest_import.import_price IS NULL AND p.cost_price IS NOT NULL
+        THEN 1 ELSE 0 END), 0) AS estimated_cost_lines
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.id
+    LEFT JOIN products p ON p.sku = oi.sku
+    OUTER APPLY (
+      SELECT TOP 1 sti.import_price
+      FROM stock_transfer_items sti
+      JOIN stock_transfers st ON st.id = sti.transfer_id
+      JOIN inventory i ON i.id = sti.item_id
+      WHERE i.sku = oi.sku
+        AND st.to_branch_id = o.branch_id
+        AND st.type = N'IMPORT'
+        AND st.status = N'RECEIVED'
+        AND st.created_at <= o.created_at
+        AND sti.import_price IS NOT NULL
+      ORDER BY st.created_at DESC, sti.id DESC, st.id DESC
+    ) latest_import
+    WHERE o.created_at >= ? AND o.created_at < ?
+      AND o.status = 'COMPLETED'${branchId ? ' AND o.branch_id = ?' : ''}`,
+    from,
+    to,
+    ...(branchId ? [branchId] : [])
+  );
+
+  return {
+    profitAmount:
+      Number(row?.missing_cost_lines ?? 0) > 0 ? null : Number(row?.profit_amount ?? 0),
+    profitIsEstimated: Number(row?.estimated_cost_lines ?? 0) > 0,
+  };
+};
+
 export const getOverview = async (db, period, branchId, now = new Date()) => {
   const { currentStart, currentEnd, previousStart } = getPeriodRanges(period, now);
   const orderBranchFilter = branchId ? ' AND branch_id = ?' : '';
   const inventoryBranchFilter = branchId ? ' AND i.branch_id = ?' : '';
   const staffBranchFilter = branchId ? ' AND branch_id = ?' : '';
 
-  const [orders, profit, lowStock, activeStaff] = await Promise.all([
+  const [orders, lowStock, activeStaff] = await Promise.all([
     db.get(
       `SELECT
          COALESCE(SUM(CASE
@@ -79,41 +124,6 @@ export const getOverview = async (db, period, branchId, now = new Date()) => {
       ...(branchId ? [branchId] : [])
     ),
     db.get(
-      `SELECT
-        COALESCE(SUM(CASE
-          WHEN COALESCE(latest_import.import_price, p.cost_price) IS NOT NULL
-          THEN CAST(oi.total AS BIGINT) -
-               CAST(COALESCE(latest_import.import_price, p.cost_price) AS BIGINT) * oi.quantity
-          ELSE 0 END), 0) AS profit_amount,
-        COALESCE(SUM(CASE
-          WHEN COALESCE(latest_import.import_price, p.cost_price) IS NULL
-          THEN 1 ELSE 0 END), 0) AS missing_cost_lines,
-        COALESCE(SUM(CASE
-          WHEN latest_import.import_price IS NULL AND p.cost_price IS NOT NULL
-          THEN 1 ELSE 0 END), 0) AS estimated_cost_lines
-      FROM orders o
-      JOIN order_items oi ON oi.order_id = o.id
-      LEFT JOIN products p ON p.sku = oi.sku
-      OUTER APPLY (
-        SELECT TOP 1 sti.import_price
-        FROM stock_transfer_items sti
-        JOIN stock_transfers st ON st.id = sti.transfer_id
-        JOIN inventory i ON i.id = sti.item_id
-        WHERE i.sku = oi.sku
-          AND st.to_branch_id = o.branch_id
-          AND st.type = N'IMPORT'
-          AND st.status = N'RECEIVED'
-          AND st.created_at <= o.created_at
-          AND sti.import_price IS NOT NULL
-        ORDER BY st.created_at DESC, sti.id DESC, st.id DESC
-      ) latest_import
-      WHERE o.created_at >= ? AND o.created_at < ?
-        AND o.status = 'COMPLETED'${branchId ? ' AND o.branch_id = ?' : ''}`,
-      currentStart,
-      currentEnd,
-      ...(branchId ? [branchId] : [])
-    ),
-    db.get(
       `SELECT COUNT(*) AS total
        FROM inventory i
        JOIN products p ON p.sku = i.sku
@@ -132,6 +142,8 @@ export const getOverview = async (db, period, branchId, now = new Date()) => {
       ...(branchId ? [branchId] : [])
     ),
   ]);
+
+  const profit = await getProfitMetrics(db, currentStart, currentEnd, branchId);
 
   const currentRevenue = Number(orders.current_revenue ?? 0);
   const previousRevenue = Number(orders.previous_revenue ?? 0);
@@ -152,11 +164,8 @@ export const getOverview = async (db, period, branchId, now = new Date()) => {
       todayOrderCount: currentOrderCount,
       activeStaffCount: Number(activeStaff.total ?? 0),
       lowStockItemCount: Number(lowStock.total ?? 0),
-      profitAmount:
-        Number(profit.missing_cost_lines ?? 0) > 0
-          ? null
-          : Number(profit.profit_amount ?? 0),
-      profitIsEstimated: Number(profit.estimated_cost_lines ?? 0) > 0,
+      profitAmount: profit.profitAmount,
+      profitIsEstimated: profit.profitIsEstimated,
     },
     orderCountDelta: currentOrderCount - previousOrderCount,
   };

@@ -1,9 +1,10 @@
 /**
  * API Gateway — điểm vào duy nhất của hệ thống SOA (đặc tả mục 2.1).
  *
- * - Mở duy nhất cổng 5000 theo đặc tả (`GATEWAY_PORT`); app Expo trỏ vào cổng này.
- * - Chỉ phục vụ đường dẫn `/api/...` mà app đang dùng; `/api/v1/...` của đặc tả
- *   trả 501 vì hợp động tham số chưa khớp (backend dùng `branchId`, `limit`...).
+ * - Mở duy nhất cổng 5000 theo đặc tả (`GATEWAY_PORT`); app Expo và web-app trỏ vào cổng này.
+ * - Mọi API dùng đường dẫn chuẩn `/api/v1/...` (và SOAP `/soap/invoice`), phản hồi
+ *   trong một envelope v1 duy nhất. Đã gỡ hoàn toàn lớp routing cũ.
+ * - `/api/v1/...` hoặc `/soap/...` chưa mở trả 501; đường dẫn còn lại trả 404.
  * - Định tuyến theo tiền tố tới 7 service nội bộ (chỉ bind 127.0.0.1).
  * - Gắn header nội bộ X-User-Id, X-Store-Id, X-Trace-Id, X-Client-Platform
  *   (service vẫn tự xác thực token, nên header chỉ phục vụ log/đối soát).
@@ -14,6 +15,7 @@ import { config } from '../src/config.mjs';
 import { corsHeaders, sendJson, sendSuccess } from '../src/http/respond.mjs';
 import { verifyToken } from '../src/middleware/auth.mjs';
 import { ENDPOINTS } from '../src/routes/index.mjs';
+import { resolveTarget } from './routing.mjs';
 
 const startedAt = Date.now();
 
@@ -161,6 +163,8 @@ const proxy = (req, res, target, search) => {
   if (payload?.storeId) headers['x-store-id'] = payload.storeId;
 
   const parsedUrl = new URL(req.url ?? '/', 'http://localhost');
+  // Một số route v1 (reports, users, staff, audits, transfers/imports) vẫn nhận
+  // query `branchId` như bí danh của `storeId`, nên giữ fallback để tương thích.
   const requestedStore =
     parsedUrl.searchParams.get('storeId') || parsedUrl.searchParams.get('branchId');
   if (
@@ -189,7 +193,7 @@ const proxy = (req, res, target, search) => {
       res,
       502,
       {
-        success: false,
+        data: null,
         error: {
           code: 'SERVICE_UNAVAILABLE',
           message: `Service ${target.service} chưa chạy hoặc không phản hồi.`,
@@ -292,10 +296,10 @@ const handle = async (req, res) => {
       res,
       501,
       {
-        success: false,
+        data: null,
         error: {
           code: 'NOT_IMPLEMENTED',
-          message: `Endpoint "${pathname}" thuộc đặc tả SOA nhưng chưa được backend mở. Dùng /api/... (xem GET /api).`,
+          message: `Endpoint "${pathname}" thuộc đặc tả SOA nhưng chưa được backend mở. Xem GET /api để biết các endpoint /api/v1 đang mở.`,
         },
       },
       origin

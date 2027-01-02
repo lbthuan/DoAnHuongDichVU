@@ -427,7 +427,7 @@ export const createOrder = async (db, req, auth, idempotencyKey, body, query = {
 export const listOrdersV1 = async (db, req, auth, query) => {
   const page = clampPage(query.page);
   const size = clampSize(query.size, 20);
-  const requestedStore = asText(query.storeId);
+  const requestedStore = asText(query.storeId) || asText(query.branchId);
   const headerStore = asText(req.headers['x-store-id']);
 
   let storeId = null;

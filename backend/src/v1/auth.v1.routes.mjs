@@ -1,6 +1,6 @@
 /**
  * Identity Service v1 Routes — Xác thực Web POS & Heartbeat 5 phút (FR-ID-01, FR-ID-02, FR-ID-03, FR-ID-09, FR-ID-10).
- * Tách biệt hoàn toàn khỏi /api/auth/* của Mobile App.
+ * Toàn bộ API xác thực (Web POS và Mobile) dùng /api/v1/auth/*.
  */
 import crypto from 'node:crypto';
 import { readJsonBody } from '../http/respond.mjs';
@@ -14,12 +14,15 @@ import {
   findAccountByUserId,
   findStaffRow,
   findStaffRowByEmail,
+  getStaffBranchIds,
+  getStaffPermissions,
   insertAccount,
   setPermissions,
   updateStaffRow,
 } from '../repositories/staff.repository.mjs';
 import { findBranch } from '../repositories/catalog.repository.mjs';
 import { withTransaction } from '../db/connection.mjs';
+import * as authService from '../services/auth.service.mjs';
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
 
@@ -132,6 +135,15 @@ export const registerAuthV1Routes = (router) => {
       }
 
       const branch = storeId ? await findBranch(db, storeId) : null;
+      const assignedBranchIds = staff ? await getStaffBranchIds(db, staff.id) : [];
+      const branchIds = staff
+        ? assignedBranchIds.length > 0
+          ? assignedBranchIds
+          : staff.branch_id
+            ? [staff.branch_id]
+            : []
+        : [];
+      const permissions = staff ? await getStaffPermissions(db, staff.id) : undefined;
       const accessToken = signToken(account.user_id, {
         role: soaRole,
         storeId,
@@ -152,6 +164,9 @@ export const registerAuthV1Routes = (router) => {
             role: soaRole,
             storeId,
             storeName: branch?.name ?? null,
+            staffRole: staff?.role ?? null,
+            branchIds,
+            ...(permissions ? { permissions } : {}),
           },
         },
       };
@@ -301,7 +316,10 @@ export const registerAuthV1Routes = (router) => {
       const account = await findAccountByUserId(db, payload.sub);
       if (!account) throw unauthorized('Tài khoản không tồn tại.');
       const staff = account.staff_id ? await findStaffRow(db, account.staff_id) : null;
-      if (staff?.status === 'LOCKED' || (account.staff_id && (!staff || staff.deleted_at))) {
+      if (staff?.status === 'LOCKED') {
+        throw new AppError(403, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khoá.');
+      }
+      if (account.staff_id && (!staff || staff.deleted_at)) {
         throw unauthorized('Tài khoản không còn hoạt động.');
       }
 
@@ -325,6 +343,15 @@ export const registerAuthV1Routes = (router) => {
     async ({ db, auth }) => {
       const staff = auth.staffId ? await findStaffRow(db, auth.staffId) : null;
       const branch = auth.branchId ? await findBranch(db, auth.branchId) : null;
+      const assignedBranchIds = staff ? await getStaffBranchIds(db, staff.id) : [];
+      const branchIds = staff
+        ? assignedBranchIds.length > 0
+          ? assignedBranchIds
+          : staff.branch_id
+            ? [staff.branch_id]
+            : []
+        : auth.branchIds ?? [];
+      const permissions = staff ? await getStaffPermissions(db, staff.id) : undefined;
       return {
         data: {
           userId: auth.id,
@@ -334,6 +361,9 @@ export const registerAuthV1Routes = (router) => {
           role: mapSoaRole(auth.role, staff),
           storeId: auth.branchId,
           storeName: branch?.name ?? null,
+          staffRole: staff?.role ?? auth.staffRole ?? null,
+          branchIds,
+          ...(permissions ? { permissions } : {}),
         },
       };
     },

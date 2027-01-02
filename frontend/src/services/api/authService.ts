@@ -1,4 +1,4 @@
-import { Branch, User } from '../../types';
+import { Branch, User, UserRole } from '../../types';
 import { MOCK_BRANCHES } from '../mockData';
 import { clearToken, readToken, saveToken } from '../storage';
 import { requestJson, setAuthToken } from './apiClient';
@@ -35,6 +35,103 @@ export interface ChangePasswordInput {
   verificationCode: string;
 }
 
+/** Vai trò SOA của v1 (ADMIN/MANAGER/CASHIER/CUSTOMER) → vai trò UI Expo. */
+export const mapRoleV1 = (role?: string | null): UserRole => {
+  const text = String(role ?? '').toUpperCase();
+  if (text === 'ADMIN') return 'ADMIN';
+  if (text === 'MANAGER') return 'MANAGER';
+  return 'STAFF';
+};
+
+interface V1User {
+  userId?: string;
+  id?: string;
+  fullName?: string;
+  name?: string;
+  email: string;
+  phone?: string;
+  role?: string;
+  storeId?: string | null;
+  storeName?: string | null;
+  branchId?: string | null;
+  staffRole?: string | null;
+  branchIds?: string[];
+  permissions?: User['permissions'];
+}
+
+interface V1Profile {
+  id?: string;
+  userId?: string;
+  name?: string;
+  fullName?: string;
+  email: string;
+  phone?: string;
+  role?: string;
+  staffRole?: string | null;
+  branchId?: string | null;
+  storeId?: string | null;
+  code?: string;
+  joinedAt?: string;
+  lastLoginAt?: string;
+}
+
+interface V1Store {
+  id?: string;
+  storeId?: string;
+  name: string;
+  address?: string;
+  isMainBranch?: boolean;
+}
+
+interface V1LoginResponse {
+  accessToken: string;
+  refreshToken?: string;
+  sessionId?: string;
+  user: V1User;
+}
+
+/** Map user v1 về type User của Expo. */
+export const mapUserV1 = (raw: V1User): User => {
+  const branchId = raw.storeId ?? raw.branchId ?? undefined;
+  return {
+    id: raw.userId ?? raw.id ?? '',
+    name: raw.fullName ?? raw.name ?? '',
+    email: raw.email,
+    role: mapRoleV1(raw.role),
+    ...(raw.staffRole !== undefined ? { staffRole: raw.staffRole } : {}),
+    ...(branchId ? { branchId } : {}),
+    ...(Array.isArray(raw.branchIds) ? { branchIds: raw.branchIds } : {}),
+    ...(raw.permissions ? { permissions: raw.permissions } : {}),
+  };
+};
+
+export const mapProfileV1 = (raw: V1Profile): UserProfile => {
+  const base = mapUserV1({
+    userId: raw.userId ?? raw.id,
+    fullName: raw.fullName ?? raw.name,
+    email: raw.email,
+    phone: raw.phone,
+    role: raw.role,
+    storeId: raw.storeId ?? raw.branchId,
+    staffRole: raw.staffRole,
+  });
+  return {
+    ...base,
+    phone: raw.phone ?? '',
+    ...(raw.code ? { code: raw.code } : {}),
+    ...(raw.joinedAt ? { joinedAt: raw.joinedAt } : {}),
+    ...(raw.lastLoginAt ? { lastLoginAt: raw.lastLoginAt } : {}),
+  };
+};
+
+/** Map store v1 về type Branch của Expo (storeId → id). */
+export const mapBranchV1 = (raw: V1Store): Branch => ({
+  id: raw.storeId ?? raw.id ?? '',
+  name: raw.name,
+  address: raw.address ?? '',
+  isMainBranch: !!raw.isMainBranch,
+});
+
 const MOCK_USERS: Record<string, User> = {
   'admin@storeops.vn': {
     id: 'u1',
@@ -63,10 +160,10 @@ export const authService = {
         name: 'Quản lý Nguyễn',
         email: input.email.trim(),
         role: normalized.includes('admin')
-          ? 'ADMIN'
+          ? ('ADMIN' as const)
           : normalized.includes('manager')
-            ? 'MANAGER'
-            : 'STAFF',
+            ? ('MANAGER' as const)
+            : ('STAFF' as const),
         branchId: 'b1',
       };
       mockCurrentUser = {
@@ -83,13 +180,27 @@ export const authService = {
       };
     }
 
-    const { data } = await requestJson<LoginResponse>(SERVICE_URLS.AUTH, '/api/auth/login', {
+    const { data } = await requestJson<V1LoginResponse>(SERVICE_URLS.AUTH, '/api/v1/auth/login', {
       method: 'POST',
       body: input,
     });
     setAuthToken(data.accessToken);
     await saveToken(data.accessToken);
-    return data;
+
+    const user = mapUserV1(data.user);
+    let branches: Branch[] = [];
+    try {
+      branches = await authService.getBranches();
+    } catch {
+      // Không chặn đăng nhập nếu danh sách chi nhánh lỗi tạm thời.
+      const storeId = data.user.storeId ?? data.user.branchId;
+      if (storeId) {
+        branches = [
+          { id: storeId, name: data.user.storeName ?? storeId, address: '' },
+        ];
+      }
+    }
+    return { accessToken: data.accessToken, user, branches };
   },
 
   async restoreSession(): Promise<{ user: User; branches: Branch[] } | null> {
@@ -111,13 +222,13 @@ export const authService = {
     if (USE_MOCK) {
       return mockCurrentUser;
     }
-    const { data } = await requestJson<User>(SERVICE_URLS.AUTH, '/api/auth/me');
-    return data;
+    const { data } = await requestJson<V1User>(SERVICE_URLS.AUTH, '/api/v1/auth/me');
+    return mapUserV1(data);
   },
 
   async recordActivity(): Promise<void> {
     if (USE_MOCK) return;
-    await requestJson<{ recorded: boolean }>(SERVICE_URLS.AUTH, '/api/auth/activity', {
+    await requestJson<{ lastActiveAt: string }>(SERVICE_URLS.AUTH, '/api/v1/auth/heartbeat', {
       method: 'POST',
     });
   },
@@ -133,8 +244,8 @@ export const authService = {
         lastLoginAt: new Date().toISOString(),
       };
     }
-    const { data } = await requestJson<UserProfile>(SERVICE_URLS.AUTH, '/api/auth/profile');
-    return data;
+    const { data } = await requestJson<V1Profile>(SERVICE_URLS.AUTH, '/api/v1/auth/profile');
+    return mapProfileV1(data);
   },
 
   async updateProfile(
@@ -151,12 +262,12 @@ export const authService = {
         message: 'Đã cập nhật thông tin cá nhân',
       };
     }
-    const { data, message } = await requestJson<UserProfile>(
+    const { data, message } = await requestJson<V1Profile>(
       SERVICE_URLS.AUTH,
-      '/api/auth/profile',
+      '/api/v1/auth/profile',
       { method: 'PATCH', body: input }
     );
-    return { user: data, message };
+    return { user: mapProfileV1(data), message };
   },
 
   async changePassword(input: ChangePasswordInput): Promise<{ message?: string }> {
@@ -171,7 +282,7 @@ export const authService = {
     }
     const { message } = await requestJson<unknown>(
       SERVICE_URLS.AUTH,
-      '/api/auth/change-password',
+      '/api/v1/auth/change-password',
       { method: 'POST', body: input }
     );
     return { message };
@@ -186,7 +297,7 @@ export const authService = {
     }
     const { message } = await requestJson<unknown>(
       SERVICE_URLS.AUTH,
-      '/api/auth/change-password/code',
+      '/api/v1/auth/change-password/code',
       { method: 'POST', body: { email } }
     );
     return { message };
@@ -198,7 +309,7 @@ export const authService = {
     }
     const { message } = await requestJson<unknown>(
       SERVICE_URLS.AUTH,
-      '/api/auth/forgot-password/code',
+      '/api/v1/auth/forgot-password/code',
       { method: 'POST', body: { email } }
     );
     return { message };
@@ -217,7 +328,7 @@ export const authService = {
     }
     const { message } = await requestJson<unknown>(
       SERVICE_URLS.AUTH,
-      '/api/auth/forgot-password',
+      '/api/v1/auth/forgot-password',
       { method: 'POST', body: input }
     );
     return { message };
@@ -227,8 +338,8 @@ export const authService = {
     if (USE_MOCK) {
       return MOCK_BRANCHES;
     }
-    const { data } = await requestJson<Branch[]>(SERVICE_URLS.AUTH, '/api/branches');
-    return data;
+    const { data } = await requestJson<V1Store[]>(SERVICE_URLS.AUTH, '/api/v1/stores');
+    return data.map(mapBranchV1);
   },
 
   /** Toàn bộ chi nhánh (chỉ tên/địa chỉ) — dùng cho bộ chọn chi nhánh nhận khi chuyển hàng. */
@@ -236,13 +347,20 @@ export const authService = {
     if (USE_MOCK) {
       return MOCK_BRANCHES;
     }
-    const { data } = await requestJson<Branch[]>(SERVICE_URLS.AUTH, '/api/branches', {
+    const { data } = await requestJson<V1Store[]>(SERVICE_URLS.AUTH, '/api/v1/stores', {
       params: { all: 'true' },
     });
-    return data;
+    return data.map(mapBranchV1);
   },
 
   logout() {
+    if (!USE_MOCK) {
+      // Best-effort: không chặn việc xoá token local nếu mất mạng.
+      void requestJson<unknown>(SERVICE_URLS.AUTH, '/api/v1/auth/logout', {
+        method: 'POST',
+        skipAuthRedirect: true,
+      }).catch(() => {});
+    }
     setAuthToken(null);
     void clearToken();
   },

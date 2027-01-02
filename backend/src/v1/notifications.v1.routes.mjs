@@ -1,8 +1,7 @@
 /**
  * Identity Service v1 — Thông báo trong ứng dụng (bọc lại notificationsService).
  *
- * Giữ nguyên legacy `/api/notifications` cho mobile; các route v1 dùng cùng
- * service, chỉ cần đăng nhập (`permission: null`).
+ * Các route dùng cùng notificationsService, chỉ cần đăng nhập (`permission: null`).
  *
  *   - GET    /api/v1/notifications              (danh sách + số chưa đọc)
  *   - PATCH  /api/v1/notifications/:id/read     (đánh dấu đã đọc)

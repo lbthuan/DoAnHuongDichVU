@@ -1,7 +1,6 @@
 /**
  * Order Service — cổng 5004 (đặc tả 2.5).
- * - Giữ nguyên API /api/orders/* phục vụ Mobile App.
- * - Phục vụ /api/v1/orders/* cho Web POS (preview, checkout có Idempotency-Key,
+ * - Phục vụ /api/v1/orders/* cho Web POS và Mobile App (preview, checkout có Idempotency-Key,
  *   trừ/hoàn kho qua API nội bộ Inventory, phát sự kiện order.completed qua RabbitMQ, xuất hóa đơn in).
  * - Cron job nền dọn dẹp bảng idempotency_keys quá hạn TTL 24 giờ.
  */

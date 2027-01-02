@@ -128,7 +128,14 @@ export const listStores = async (db, auth, query = {}) => {
       ? [auth.branchId]
       : [];
 
-  if (!isAdmin && assigned.length === 0) {
+  // ?all=true: danh sách chi nhánh để chọn đích chuyển kho. Chỉ trả tên/địa chỉ/mã
+  // chi nhánh, không có dữ liệu nhạy cảm.
+  if (options.all || isAdmin) {
+    const rows = await db.all('SELECT * FROM branches ORDER BY is_main_branch DESC, name');
+    return { data: rows.map(mapStore), meta: { total: rows.length } };
+  }
+
+  if (assigned.length === 0) {
     throw forbidden('Tài khoản chưa được phân công chi nhánh.');
   }
 
@@ -267,7 +274,7 @@ export const listInternalStores = async (db) => {
 };
 
 export const registerStoresV1Routes = (router) => {
-  // GET /api/v1/stores
+  // GET /api/v1/stores (?all=true: tất cả chi nhánh cho bộ chọn đích chuyển kho)
   router.get(
     '/api/v1/stores',
     async ({ db, auth, query }) => listStores(db, auth, {
