@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRouter } from '../src/http/router.mjs';
 import {
-  confirmImportV1,
   getImportV1,
   listImportsV1,
   registerInventoryV1Routes,
@@ -173,21 +172,5 @@ test('GĐ2: chi tiết phiếu nhập — xem được theo chi nhánh, phiếu 
   await assert.rejects(
     () => getImportV1(db, MANAGER_B1, 'khong-co'),
     (err) => err.status === 404
-  );
-});
-
-test('GĐ2: xác nhận phiếu nhập — phiếu RECEIVED trả lại phiếu (không cộng tồn), phiếu khác 409', async () => {
-  const received = await confirmImportV1(createDb(), MANAGER_B1, 'imp1');
-  assert.equal(received.data.id, 'imp1');
-  assert.equal(received.data.status, 'RECEIVED');
-  assert.equal(received.message, 'Phiếu nhập đã được xác nhận.');
-
-  await assert.rejects(
-    () => confirmImportV1(createDb(), MANAGER_B2, 'imp1'),
-    (err) => err.status === 403
-  );
-  await assert.rejects(
-    () => confirmImportV1(createDb({ status: 'PENDING' }), MANAGER_B1, 'imp1'),
-    (err) => err.status === 409 && err.code === 'IMPORT_NOT_RECEIVED'
   );
 });

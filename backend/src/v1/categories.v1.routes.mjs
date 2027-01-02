@@ -19,7 +19,7 @@ import {
   insertCategoryRow,
   listCategoryRows,
   mapCategoryRow,
-  updateCategoryName,
+  updateCategoryDetails,
 } from '../repositories/categories.repository.mjs';
 import { AppError, badRequest, conflict, forbidden, hasFields, notFound } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
@@ -41,15 +41,17 @@ const assertProductsPermission = async (db, auth) => {
   }
 };
 
-export const validateCategoryName = (body = {}) => {
+export const validateCategoryInput = (body = {}) => {
   const name = asText(body.name);
+  const description = asText(body.description);
   const fields = {};
   if (!name) fields.name = 'Tên danh mục không được để trống.';
   else if (name.length > 50) fields.name = 'Tên danh mục tối đa 50 ký tự.';
+  if (description.length > 200) fields.description = 'Mô tả tối đa 200 ký tự.';
   if (hasFields(fields)) {
-    throw badRequest('Tên danh mục không hợp lệ.', fields);
+    throw badRequest('Thông tin danh mục không hợp lệ.', fields);
   }
-  return name;
+  return { name, description };
 };
 
 export const listCategoriesV1 = async (db, _auth, query = {}) => {
@@ -64,7 +66,6 @@ export const listCategoriesV1 = async (db, _auth, query = {}) => {
 };
 
 export const getCategoryV1 = async (db, auth, id) => {
-  await assertProductsPermission(db, auth);
   const categoryId = asText(id);
   if (!categoryId) throw badRequest('Thiếu mã danh mục.');
   const current = await findCategoryById(db, categoryId);
@@ -74,7 +75,7 @@ export const getCategoryV1 = async (db, auth, id) => {
 
 export const createCategoryV1 = async (db, auth, body = {}) => {
   await assertProductsPermission(db, auth);
-  const name = validateCategoryName(body);
+  const { name, description } = validateCategoryInput(body);
 
   const duplicated = await findCategoryIdByName(db, name);
   if (duplicated) {
@@ -83,7 +84,7 @@ export const createCategoryV1 = async (db, auth, body = {}) => {
 
   const id = newId('cat');
   try {
-    await insertCategoryRow(db, { id, name });
+    await insertCategoryRow(db, { id, name, description });
   } catch (error) {
     if (error?.number === 2601 || error?.number === 2627) {
       throw conflict('CATEGORY_NAME_EXISTS', `Danh mục "${name}" đã tồn tại.`);
@@ -91,7 +92,7 @@ export const createCategoryV1 = async (db, auth, body = {}) => {
     throw error;
   }
 
-  return { data: { id, categoryId: id, name, productCount: 0 }, status: 201 };
+  return { data: { id, categoryId: id, name, description, productCount: 0 }, status: 201 };
 };
 
 export const updateCategoryV1 = async (db, auth, id, body = {}) => {
@@ -101,13 +102,13 @@ export const updateCategoryV1 = async (db, auth, id, body = {}) => {
   const current = await findCategoryById(db, categoryId);
   if (!current) throw notFound('Không tìm thấy danh mục.');
 
-  const name = validateCategoryName(body);
+  const { name, description } = validateCategoryInput(body);
   const duplicated = await findCategoryIdByName(db, name);
   if (duplicated && duplicated.id !== categoryId) {
     throw conflict('CATEGORY_NAME_EXISTS', `Danh mục "${name}" đã tồn tại.`);
   }
 
-  await updateCategoryName(db, categoryId, name);
+  await updateCategoryDetails(db, categoryId, { name, description });
   const updated = await findCategoryById(db, categoryId);
   return { data: mapCategoryRow(updated) };
 };
@@ -136,14 +137,14 @@ export const registerCategoriesV1Routes = (router) => {
   router.get(
     '/api/v1/categories',
     async ({ db, auth, query }) => listCategoriesV1(db, auth, query),
-    { permission: 'products' }
+    { permission: null }
   );
 
   // GET /api/v1/categories/:id
   router.get(
     '/api/v1/categories/:id',
     async ({ db, auth, params }) => getCategoryV1(db, auth, params.id),
-    { permission: 'products' }
+    { permission: null }
   );
 
   // POST /api/v1/categories

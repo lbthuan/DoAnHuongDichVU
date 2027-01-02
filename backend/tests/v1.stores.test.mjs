@@ -57,6 +57,12 @@ const createMemoryDb = (relatedByTable = {}) => {
         return found ? { id: found.id } : null;
       }
       if (sql.includes('COUNT(*) AS total')) {
+        if (sql.includes('FROM branches')) {
+          // Admin xem mọi chi nhánh; Manager xem chi nhánh được phân công.
+          const isAdmin = !sql.includes('WHERE id IN');
+          if (isAdmin) return { total: rows.length };
+          return { total: rows.filter((row) => params.includes(row.id)).length };
+        }
         return { total: relatedByTable[tableOf(sql)] ?? 0 };
       }
       return null;
@@ -70,14 +76,14 @@ const createMemoryDb = (relatedByTable = {}) => {
         return { changes: rows.length };
       }
       if (sql.startsWith('INSERT INTO branches')) {
-        const [id, name, address, isMain] = params;
-        rows.push({ id, name, address, is_main_branch: isMain });
+        const [id, name, address, phone, lat, lng, isMain] = params;
+        rows.push({ id, name, address, phone, lat, lng, is_main_branch: isMain });
         return { changes: 1 };
       }
       if (sql.startsWith('UPDATE branches SET name = ?')) {
-        const [name, address, isMain, id] = params;
+        const [name, address, phone, lat, lng, isMain, id] = params;
         const row = rows.find((item) => item.id === id);
-        if (row) Object.assign(row, { name, address, is_main_branch: isMain });
+        if (row) Object.assign(row, { name, address, phone, lat, lng, is_main_branch: isMain });
         return { changes: row ? 1 : 0 };
       }
       if (sql.startsWith('DELETE FROM branches')) {

@@ -130,6 +130,16 @@ export const config = {
     integration: positivePort(env('INTEGRATION_PORT', ''), 5006),
     report: positivePort(env('REPORT_PORT', ''), 5007),
   },
+  /** Host downstream cho gateway (Docker Network). Fallback 127.0.0.1 khi chạy local. */
+  serviceHosts: {
+    identity: env('IDENTITY_HOST', '127.0.0.1'),
+    catalog: env('CATALOG_HOST', '127.0.0.1'),
+    inventory: env('INVENTORY_HOST', '127.0.0.1'),
+    order: env('ORDER_HOST', '127.0.0.1'),
+    loyalty: env('LOYALTY_HOST', '127.0.0.1'),
+    integration: env('INTEGRATION_HOST', '127.0.0.1'),
+    report: env('REPORT_HOST', '127.0.0.1'),
+  },
 };
 
 if (config.env === 'production') {

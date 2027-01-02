@@ -240,7 +240,14 @@ export const registerInventoryV1Routes = (router) => {
   // 4. POST /api/v1/inventories/transfers/:id/approve (M12: duyệt, trừ kho nguồn)
   router.post(
     '/api/v1/inventories/transfers/:id/approve',
-    ({ db, auth, params }) => transfersService.approve(db, auth, params.id),
+    async ({ db, auth, req, params }) => {
+      const idempotencyKey = requireIdempotencyKey(req);
+      return executeIdempotent(
+        db,
+        { key: idempotencyKey, serviceName: 'InventoryService', payload: { action: 'transfer-approve', transferId: params.id } },
+        () => transfersService.approve(db, auth, params.id)
+      );
+    },
     { permission: 'inventory' }
   );
 
@@ -262,7 +269,14 @@ export const registerInventoryV1Routes = (router) => {
   // 5c. POST /api/v1/inventories/transfers/:id/receive (nhận hàng, chỉ phiếu APPROVED)
   router.post(
     '/api/v1/inventories/transfers/:id/receive',
-    ({ db, auth, params }) => transfersService.receive(db, auth, params.id),
+    async ({ db, auth, req, params }) => {
+      const idempotencyKey = requireIdempotencyKey(req);
+      return executeIdempotent(
+        db,
+        { key: idempotencyKey, serviceName: 'InventoryService', payload: { action: 'transfer-receive', transferId: params.id } },
+        () => transfersService.receive(db, auth, params.id)
+      );
+    },
     { permission: 'inventory' }
   );
 
@@ -270,7 +284,7 @@ export const registerInventoryV1Routes = (router) => {
   router.post(
     '/api/v1/inventories/transfers',
     async ({ db, auth, req }) =>
-      transfersService.create(db, auth, await readJsonBody(req)),
+      transfersService.createTransferV1(db, auth, await readJsonBody(req)),
     { permission: 'inventory' }
   );
 
@@ -288,22 +302,32 @@ export const registerInventoryV1Routes = (router) => {
     { permission: 'import' }
   );
 
-  // 5g. POST /api/v1/inventories/imports (tạo phiếu nhập, cộng tồn kho ngay)
+  // 5g. POST /api/v1/inventories/imports (tạo phiếu nhập PENDING, chưa cộng tồn kho)
   router.post(
     '/api/v1/inventories/imports',
-    async ({ db, auth, req }) =>
-      inventoryService.purchaseReceipt(
+    async ({ db, auth, req }) => {
+      const idempotencyKey = requireIdempotencyKey(req);
+      const body = await readJsonBody(req, MAX_IMPORT_BODY_BYTES);
+      return executeIdempotent(
         db,
-        auth,
-        await readJsonBody(req, MAX_IMPORT_BODY_BYTES)
-      ),
+        { key: idempotencyKey, serviceName: 'InventoryService', payload: { action: 'import-create', body } },
+        () => transfersService.createImportV1(db, auth, body)
+      );
+    },
     { permission: 'import' }
   );
 
   // 5h. POST /api/v1/inventories/imports/:id/confirm (xác nhận phiếu nhập, idempotent)
   router.post(
     '/api/v1/inventories/imports/:id/confirm',
-    async ({ db, auth, params }) => confirmImportV1(db, auth, params.id),
+    async ({ db, auth, req, params }) => {
+      const idempotencyKey = requireIdempotencyKey(req);
+      return executeIdempotent(
+        db,
+        { key: idempotencyKey, serviceName: 'InventoryService', payload: { action: 'import-confirm', importId: params.id } },
+        () => transfersService.confirmImportV1(db, auth, params.id)
+      );
+    },
     { permission: 'import' }
   );
 
@@ -528,6 +552,29 @@ export const registerInventoryV1Routes = (router) => {
             };
           })
       );
+    },
+    { internal: true }
+  );
+
+  // INTERNAL: GET /internal/inventories/alerts/count?storeId=...
+  router.get(
+    '/internal/inventories/alerts/count',
+    async ({ db, query }) => {
+      const storeId = asText(query.storeId || query.branchId);
+      const where = ['i.quantity <= p.min_threshold'];
+      const params = [];
+      if (storeId) {
+        where.push('i.branch_id = ?');
+        params.push(storeId);
+      }
+      const row = await db.get(
+        `SELECT COUNT(*) AS total
+         FROM inventory i
+         JOIN products p ON p.sku = i.sku
+         WHERE ${where.join(' AND ')}`,
+        ...params
+      );
+      return { data: { count: Number(row?.total ?? 0) } };
     },
     { internal: true }
   );

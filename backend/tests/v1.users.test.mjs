@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createRouter } from '../src/http/router.mjs';
 import * as staffService from '../src/services/staff.service.mjs';
 import { verifyPassword } from '../src/utils/password.mjs';
+import { config } from '../src/config.mjs';
 import { registerUsersV1Routes } from '../src/v1/users.v1.routes.mjs';
 
 const ADMIN = { role: 'ADMIN', staffId: null, name: 'Admin' };
@@ -274,7 +275,14 @@ test('GĐ3b: đổi quyền user — Manager bị 403, Admin thiếu vai trò 40
 
 test('GĐ3: đặt lại mật khẩu — trả mật khẩu tạm một lần, lưu bản băm, không dùng mật khẩu cố định', async () => {
   const db = createDb();
-
+  // Test này kiểm tra nhánh chưa cấu hình SMTP (trả mật khẩu tạm trong phản hồi).
+  // Tạm tắt SMTP để test không phụ thuộc backend/.env (có thể đang cấu hình Gmail thật).
+  const savedEmail = { ...config.email };
+  config.email.host = '';
+  config.email.user = '';
+  config.email.password = '';
+  config.email.from = '';
+  try {
   const result = await staffService.resetPassword(db, MANAGER_B1, 's1');
   const tempPassword = result.data.temporaryPassword;
   assert.equal(result.data.id, 's1');
@@ -302,7 +310,9 @@ test('GĐ3: đặt lại mật khẩu — trả mật khẩu tạm một lần, 
   await assert.rejects(
     () => staffService.resetPassword(db, ADMIN, 'khong-co'),
     (err) => err.status === 404
-  );
+  );  } finally {
+    Object.assign(config.email, savedEmail);
+  }
 });
 
 test('GĐ3: khoá / mở khoá user — Manager chi nhánh mình được, chi nhánh khác 403', async () => {

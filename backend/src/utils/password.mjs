@@ -1,18 +1,16 @@
 /**
- * Băm & kiểm tra mật khẩu bằng scrypt (module có sẵn của Node) — không cần
- * package ngoài. Định dạng lưu trong CSDL: `scrypt$<salt hex>$<hash hex>`.
- * Tài khoản seed dùng chung mật khẩu `123456`, nhưng CSDL chỉ chứa hash.
+ * Băm & kiểm tra mật khẩu.
+ * - Hash mới: bcrypt (theo đặc tả BR-ID-02).
+ * - Vẫn xác minh được hash scrypt cũ (`scrypt$...`) để không khoá tài khoản cũ.
  */
 import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 
 const KEY_LENGTH = 64;
 const SALT_BYTES = 16;
+const BCRYPT_ROUNDS = 10;
 
-export const hashPassword = (password) => {
-  const salt = crypto.randomBytes(SALT_BYTES);
-  const hash = crypto.scryptSync(String(password), salt, KEY_LENGTH);
-  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
-};
+export const hashPassword = (password) => bcrypt.hashSync(String(password), BCRYPT_ROUNDS);
 
 const TEMP_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
 const TEMP_PASSWORD_LENGTH = 8;
@@ -26,12 +24,22 @@ export const generateTemporaryPassword = (length = TEMP_PASSWORD_LENGTH) => {
   return password;
 };
 
-export const verifyPassword = (stored, password) => {
-  if (typeof stored !== 'string') return false;
-  const [scheme, saltHex, hashHex] = stored.split('$');
+const verifyScrypt = (stored, password) => {
+  const [scheme, saltHex, hashHex] = String(stored).split('$');
   if (scheme !== 'scrypt' || !saltHex || !hashHex) return false;
-
   const expected = Buffer.from(hashHex, 'hex');
   const actual = crypto.scryptSync(String(password), Buffer.from(saltHex, 'hex'), expected.length);
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+};
+
+export const verifyPassword = (stored, password) => {
+  if (typeof stored !== 'string' || stored === '') return false;
+  if (stored.startsWith('$2a$') || stored.startsWith('$2b$') || stored.startsWith('$2y$')) {
+    try {
+      return bcrypt.compareSync(String(password), stored);
+    } catch {
+      return false;
+    }
+  }
+  return verifyScrypt(stored, password);
 };

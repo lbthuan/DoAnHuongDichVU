@@ -40,13 +40,26 @@ const asInt = (value) => {
 };
 
 export const list = async (db, auth, query) => {
-  const data = await listTransfers(db, {
+  const page = query.page !== undefined ? Number.parseInt(query.page, 10) : undefined;
+  const size = query.size !== undefined ? Number.parseInt(query.size, 10) : undefined;
+  const usePaging = Number.isInteger(page) && page > 0 && Number.isInteger(size) && size > 0;
+
+  const { rows, total } = await listTransfers(db, {
     branchId: effectiveBranchId(auth, query.branchId),
     type: asText(query.type) || null,
     status: asText(query.status) || null,
+    direction: asText(query.direction) || null,
+    page: usePaging ? page : undefined,
+    size: usePaging ? size : undefined,
   });
   // Giá nhập của từng lần nhập không phải dữ liệu mật: mọi tài khoản đều xem được.
-  return { data };
+  const meta = { total };
+  if (usePaging) {
+    meta.page = page;
+    meta.size = size;
+    meta.totalPages = Math.max(1, Math.ceil(total / size));
+  }
+  return { data: rows, meta };
 };
 
 /** Chi tiết một phiếu chuyển kho: Admin hoặc chi nhánh gửi/nhận. */
@@ -483,6 +496,206 @@ export const reportShortage = async (db, auth, transferId, body) =>
     console.log(`   ↳ báo thiếu ${note.code}: ${moves.join(', ')}`);
     return { data: await getTransfer(tx, note.id), message: 'Đã gửi báo thiếu hàng tới chi nhánh gửi' };
   });
+
+const parseExpiryDate = (value) => {
+  const raw = asText(value);
+  if (!raw) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    throw badRequest('Hạn sử dụng không hợp lệ. Định dạng đúng: YYYY-MM-DD.', {
+      expiryDate: 'Định dạng đúng: YYYY-MM-DD',
+    });
+  }
+  const date = new Date(`${raw}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) {
+    throw badRequest('Hạn sử dụng không hợp lệ. Định dạng đúng: YYYY-MM-DD.', {
+      expiryDate: 'Định dạng đúng: YYYY-MM-DD',
+    });
+  }
+  return date;
+};
+
+const makeImportCode = () => `PN-${Date.now()}`;
+const makeTransferCode = () => `CK-${Date.now()}`;
+
+/** V1: tạo phiếu chuyển kho (PENDING) với payload đơn giản. */
+export const createTransferV1 = async (db, auth, body = {}) => {
+  const fromBranchId = asText(body.fromStoreId) || asText(body.fromBranchId) || asText(auth.storeId) || effectiveBranchId(auth, null);
+  const toBranchId = asText(body.toStoreId) || asText(body.toBranchId);
+  if (!fromBranchId || !toBranchId) {
+    throw badRequest('Thiếu chi nhánh gửi hoặc chi nhánh nhận.');
+  }
+  if (fromBranchId === toBranchId) {
+    throw badRequest('Chi nhánh gửi và chi nhánh nhận phải khác nhau.');
+  }
+  const fromBranch = await assertCanWrite(db, auth, fromBranchId);
+  const toBranch = await findBranch(db, toBranchId);
+  if (!toBranch) {
+    throw badRequest('Chi nhánh nhận không tồn tại.', { toBranchId: 'Không hợp lệ' });
+  }
+
+  const rawItems = Array.isArray(body.items) ? body.items : [];
+  if (rawItems.length === 0) {
+    throw badRequest('Phiếu chuyển phải có ít nhất một mặt hàng.', { items: 'Không được rỗng' });
+  }
+
+  const items = [];
+  for (const [index, raw] of rawItems.entries()) {
+    const key = asText(raw?.productId || raw?.sku || raw?.itemId);
+    let row = null;
+    if (key) {
+      row = await findInventoryById(db, fromBranchId, key);
+      if (!row) row = await findInventoryBySku(db, fromBranchId, key);
+    }
+    if (!row) {
+      throw new AppError(400, 'INVALID_ITEM', `Mặt hàng ở dòng ${index + 1} không thuộc kho chi nhánh gửi.`, { [`items.${index}.productId`]: 'Không hợp lệ' });
+    }
+    const quantity = asInt(raw?.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw badRequest('Số lượng chuyển phải lớn hơn 0.', { [`items.${index}.quantity`]: 'Phải > 0' });
+    }
+    if (quantity > row.currentStock) {
+      throw new AppError(400, 'INSUFFICIENT_STOCK', `"${row.name}" chỉ còn ${row.currentStock} ${row.unit} trong kho.`, { [`items.${index}.quantity`]: `Tối đa ${row.currentStock}` });
+    }
+    items.push({ itemId: row.id, itemName: row.name, quantity, unit: row.unit });
+  }
+
+  let code = asText(body.code) || makeTransferCode();
+  if (await transferCodeExists(db, code)) {
+    code = `${code}-${Date.now().toString().slice(-4)}`;
+  }
+
+  return withTransaction(async (tx) => {
+    const note = await insertTransfer(tx, {
+      id: newId('t'),
+      code,
+      type: 'TRANSFER',
+      status: 'PENDING',
+      fromBranchId,
+      toBranchId,
+      createdAt: new Date(),
+      createdByName: auth.name,
+      handlerName: asText(body.handlerName) || null,
+      receiverName: asText(body.receiverName) || null,
+      handledByName: null,
+      items,
+      note: asText(body.note) || null,
+      shortageItems: [],
+    });
+    return { data: note, status: 201, message: `Đã tạo phiếu chuyển ${code}` };
+  });
+};
+
+/** V1: tạo phiếu nhập PENDING (chưa cộng tồn kho). */
+export const createImportV1 = async (db, auth, body = {}, options = {}) => {
+  const runTx = options.runTx ?? withTransaction;
+  const storeId = asText(body.storeId) || asText(body.branchId) || null;
+  const toBranchId = effectiveBranchId(auth, storeId);
+  if (!toBranchId) {
+    throw badRequest('Thiếu storeId (chi nhánh nhận hàng).', { storeId: 'Bắt buộc' });
+  }
+  const toBranch = await assertCanWrite(db, auth, toBranchId);
+
+  const rawItems = Array.isArray(body.items) ? body.items : [];
+  if (rawItems.length === 0) {
+    throw badRequest('Phiếu nhập phải có ít nhất một mặt hàng.', { items: 'Không được rỗng' });
+  }
+
+  const items = [];
+  for (const [index, raw] of rawItems.entries()) {
+    const sku = asText(raw?.productId || raw?.sku || raw?.itemId);
+    if (!sku) {
+      throw badRequest('Thiếu mã sản phẩm.', { [`items.${index}.productId`]: 'Bắt buộc' });
+    }
+    let row = await db.get('SELECT sku, name, unit FROM products WHERE LOWER(sku) = LOWER(?)', sku);
+    if (!row) {
+      // Try by inventory id in store
+      const inv = await findInventoryById(db, toBranchId, sku);
+      if (inv) row = { sku: inv.sku, name: inv.name, unit: inv.unit };
+    }
+    if (!row) {
+      throw new AppError(400, 'INVALID_ITEM', `Mặt hàng ở dòng ${index + 1} không tồn tại.`, { [`items.${index}.productId`]: 'Không hợp lệ' });
+    }
+    const quantity = asInt(raw?.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw badRequest('Số lượng nhập phải lớn hơn 0.', { [`items.${index}.quantity`]: 'Phải > 0' });
+    }
+    const unitCost = raw?.unitCost !== undefined && raw?.unitCost !== null ? Number(raw.unitCost) : null;
+    items.push({
+      itemId: row.sku,
+      itemName: row.name,
+      quantity,
+      unit: row.unit,
+      unitCost: Number.isFinite(unitCost) && unitCost >= 0 ? Math.floor(unitCost) : null,
+      expiryDate: parseExpiryDate(raw?.expiryDate),
+    });
+  }
+
+  let code = asText(body.code) || makeImportCode();
+  if (await transferCodeExists(db, code)) {
+    code = `${code}-${Date.now().toString().slice(-4)}`;
+  }
+
+  return runTx(async (tx) => {
+    const note = await insertTransfer(tx, {
+      id: newId('t'),
+      code,
+      type: 'IMPORT',
+      status: 'PENDING',
+      fromBranchId: null,
+      toBranchId,
+      createdAt: new Date(),
+      createdByName: auth.name,
+      handlerName: asText(body.handlerName) || null,
+      receiverName: asText(body.receiverName) || null,
+      handledByName: null,
+      items,
+      note: asText(body.note) || null,
+      shortageItems: [],
+    });
+    return { data: note, status: 201, message: `Đã tạo phiếu nhập ${code} (chờ xác nhận)` };
+  });
+};
+
+/** V1: xác nhận phiếu nhập PENDING -> RECEIVED, cộng tồn kho. */
+export const confirmImportV1 = async (db, auth, importId, options = {}) => {
+  const runTx = options.runTx ?? withTransaction;
+  return runTx(async (tx) => {
+    const note = await getTransfer(tx, importId);
+    if (!note) throw notFound('Không tìm thấy phiếu nhập.');
+    if (note.type !== 'IMPORT') throw notFound('Không tìm thấy phiếu nhập.');
+    if (!canAccessBranch(auth, note.toBranchId)) {
+      throw forbidden('Bạn chỉ xác nhận được phiếu nhập của chi nhánh mình.');
+    }
+    if (note.status === 'RECEIVED') {
+      throw new AppError(409, 'IMPORT_ALREADY_CONFIRMED', 'Phiếu nhập đã được xác nhận.');
+    }
+    if (note.status !== 'PENDING') {
+      throw new AppError(409, 'IMPORT_NOT_PENDING', 'Phiếu nhập không ở trạng thái chờ xác nhận.');
+    }
+
+    const moves = [];
+    for (const line of note.items) {
+      const product = await productOfLine(tx, line);
+      const destination = await addStock(tx, {
+        branchId: note.toBranchId,
+        sku: product.sku,
+        quantity: line.quantity,
+      });
+      await addInventoryLot(tx, {
+        branchId: note.toBranchId,
+        sku: product.sku,
+        sourceTransferId: note.id,
+        quantity: line.quantity,
+        expiryDate: line.expiryDate ?? null,
+      });
+      moves.push(`${destination.branchId}/${destination.sku} +${line.quantity}`);
+    }
+
+    await updateTransfer(tx, note.id, { status: 'RECEIVED', handledByName: auth.name });
+    console.log(`   ↳ confirm import ${note.code}: ${moves.join(', ')}`);
+    return { data: await getTransfer(tx, note.id), message: 'Đã xác nhận phiếu nhập và cập nhật tồn kho' };
+  });
+};
 
 export const cancel = async (db, auth, transferId) =>
   withTransaction(async (tx) => {
