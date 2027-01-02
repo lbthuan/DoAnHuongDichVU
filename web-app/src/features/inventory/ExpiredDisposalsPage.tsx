@@ -31,6 +31,25 @@ interface UploadedEvidenceItem {
 const formatMoney = (value: number | null | undefined): string =>
   value === null || value === undefined ? '—' : value.toLocaleString('vi-VN');
 
+const getTodayLocalDateKey = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+/** Khớp quy tắc Backend (isExpiryDatePastToday: expiry_date < CAST(GETDATE() AS date)). */
+const isLotExpired = (expiryDate: string | null | undefined): boolean =>
+  !!expiryDate && expiryDate.slice(0, 10) < getTodayLocalDateKey();
+
+const formatDateOnly = (value: string | null | undefined): string => {
+  if (!value) return '—';
+  const ymd = value.slice(0, 10);
+  const parts = ymd.split('-');
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : value;
+};
+
 const errorText = (err: unknown): string => {
   if (err instanceof ApiClientError) {
     const fieldMessage = err.fields ? Object.values(err.fields)[0] : null;
@@ -163,6 +182,10 @@ export const ExpiredDisposalsPage: React.FC = () => {
   };
 
   const handleSelectLot = (lot: ExpiryLot) => {
+    if (!isLotExpired(lot.expiryDate)) {
+      setCreateError('Chỉ được chọn hủy trực tiếp các lô đã quá hạn sử dụng.');
+      return;
+    }
     setSku(lot.sku);
     setLotId(lot.id);
     setQuantity(String(lot.remainingQuantity));
@@ -347,7 +370,7 @@ export const ExpiredDisposalsPage: React.FC = () => {
               </thead>
               <tbody>
                 {expiryLots.map((lot) => {
-                  const expired = !!lot.expiryDate && new Date(lot.expiryDate) < new Date();
+                  const expired = isLotExpired(lot.expiryDate);
                   return (
                     <tr key={lot.id}>
                       <td>{lot.sourceReceiptCode ?? lot.id}</td>
@@ -360,11 +383,7 @@ export const ExpiredDisposalsPage: React.FC = () => {
                           {formatMoney(lot.remainingQuantity)} {lot.unit}
                         </strong>
                       </td>
-                      <td>
-                        {lot.expiryDate
-                          ? new Date(lot.expiryDate).toLocaleDateString('vi-VN')
-                          : '—'}
-                      </td>
+                      <td>{formatDateOnly(lot.expiryDate)}</td>
                       <td>
                         <span className={expired ? 'admin-badge danger' : 'admin-badge warning'}>
                           {expired ? 'Đã hết hạn' : 'Sắp hết hạn'}
@@ -375,6 +394,12 @@ export const ExpiredDisposalsPage: React.FC = () => {
                           type="button"
                           className="admin-btn small"
                           onClick={() => handleSelectLot(lot)}
+                          disabled={!expired}
+                          title={
+                            expired
+                              ? 'Chọn lô đã hết hạn để lập phiếu hủy'
+                              : 'Lô chưa quá hạn sử dụng — không thể chọn hủy theo mã lô'
+                          }
                         >
                           Chọn hủy
                         </button>
@@ -551,9 +576,7 @@ export const ExpiredDisposalsPage: React.FC = () => {
                           {formatMoney(d.quantity)} {d.unit}
                         </strong>
                       </td>
-                      <td>
-                        {d.expiryDate ? new Date(d.expiryDate).toLocaleDateString('vi-VN') : '—'}
-                      </td>
+                      <td>{formatDateOnly(d.expiryDate)}</td>
                       <td>{d.createdByName}</td>
                       <td>{new Date(d.createdAt).toLocaleString('vi-VN')}</td>
                       <td>

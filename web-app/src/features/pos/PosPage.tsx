@@ -86,6 +86,8 @@ export const PosPage: React.FC = () => {
   const omniWrapRef = useRef<HTMLDivElement>(null);
   const customerInputRef = useRef<HTMLInputElement>(null);
   const nextTabNumberRef = useRef<number>(2);
+  const activeStoreIdRef = useRef<string>(activeStoreId);
+  activeStoreIdRef.current = activeStoreId;
 
   // Multi-tab hóa đơn song song (Hóa đơn 1, Hóa đơn 2, +)
   const [tabs, setTabs] = useState<InvoiceTab[]>(() => [createInvoiceTab(1)]);
@@ -186,7 +188,7 @@ export const PosPage: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
-  // Tải chi nhánh động từ GET /api/v1/stores cho Admin + số thông báo chưa đọc
+  // Tải chi nhánh động từ GET /api/v1/stores cho Admin + số thông báo chưa đọc (không re-fetch khi đổi activeStoreId)
   useEffect(() => {
     let cancelled = false;
     if (isAdmin) {
@@ -194,7 +196,7 @@ export const PosPage: React.FC = () => {
         .then((items) => {
           if (cancelled) return;
           setStores(items);
-          if (items.length > 0 && !items.some((s) => s.id === activeStoreId)) {
+          if (items.length > 0 && !items.some((s) => s.id === activeStoreIdRef.current)) {
             const main = items.find((s) => s.isMainBranch) ?? items[0];
             setActiveStoreId(main.id);
           }
@@ -211,7 +213,7 @@ export const PosPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [isAdmin, activeStoreId, setActiveStoreId]);
+  }, [isAdmin, setActiveStoreId]);
 
   const loadCatalogAndStock = useCallback(async () => {
     try {
@@ -568,7 +570,7 @@ export const PosPage: React.FC = () => {
   const quickCashOptions = useMemo(() => computeQuickCashOptions(displayTotal), [displayTotal]);
 
   const handleCheckout = useCallback(async () => {
-    if (activeTab.cart.length === 0 || submitting) return;
+    if (activeTab.cart.length === 0 || submitting || previewLoading) return;
     setSubmitting(true);
     try {
       const created = await posApi.checkoutOrder(
@@ -604,7 +606,7 @@ export const PosPage: React.FC = () => {
     } finally {
       setSubmitting(false);
     }
-  }, [activeTab, submitting, isAdmin, activeStoreId, tabs, updateActiveTab, navigate]);
+  }, [activeTab, submitting, previewLoading, isAdmin, activeStoreId, tabs, updateActiveTab, navigate]);
 
   // Keyboard shortcuts: F2 Barcode, F3 Omni-search, F4 Customer, F9 Checkout
   useEffect(() => {
@@ -624,12 +626,14 @@ export const PosPage: React.FC = () => {
         customerInputRef.current?.focus();
       } else if (e.key === 'F9') {
         e.preventDefault();
-        void handleCheckout();
+        if (!previewLoading && !submitting) {
+          void handleCheckout();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleCheckout]);
+  }, [handleCheckout, previewLoading, submitting]);
 
   const openOrdersHistory = async () => {
     setOrdersModalOpen(true);

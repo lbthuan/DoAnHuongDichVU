@@ -111,25 +111,23 @@ export const listUsers = async (storeId?: string): Promise<UserItem[]> => {
 
 /**
  * Lấy danh sách nhân viên đang trong ca (UC-17, UC-18):
- * Ưu tiên GET /api/v1/stores/:storeId/staff/on-duty (theo đặc tả Phần 1);
- * nếu backend hiện tại chưa mở đường dẫn lồng storeId (trả 404/405), tự fallback sang GET /api/v1/staff/on-duty?storeId=...
+ * Gọi trực tiếp GET /api/v1/staff/on-duty?storeId=... (endpoint chuẩn backend hiện tại),
+ * chỉ fallback sang /api/v1/stores/:storeId/staff/on-duty nếu gặp 404/405 để không sinh 404 thừa.
  */
 export const listOnDutyStaff = async (storeId?: string): Promise<OnDutyStaffItem[]> => {
-  if (storeId) {
-    try {
+  const qs = storeId ? `?storeId=${encodeURIComponent(storeId)}` : '';
+  try {
+    const res = await requestV1<OnDutyStaffItem[]>(`/api/v1/staff/on-duty${qs}`);
+    return res.data ?? [];
+  } catch (err) {
+    if (storeId && err instanceof ApiClientError && (err.status === 404 || err.status === 405)) {
       const res = await requestV1<OnDutyStaffItem[]>(
         `/api/v1/stores/${encodeURIComponent(storeId)}/staff/on-duty`
       );
       return res.data ?? [];
-    } catch (err) {
-      if (!(err instanceof ApiClientError) || (err.status !== 404 && err.status !== 405)) {
-        throw err;
-      }
     }
+    throw err;
   }
-  const qs = storeId ? `?storeId=${encodeURIComponent(storeId)}` : '';
-  const res = await requestV1<OnDutyStaffItem[]>(`/api/v1/staff/on-duty${qs}`);
-  return res.data ?? [];
 };
 
 export const createUser = async (input: UserCreateInput): Promise<UserItem> => {

@@ -858,92 +858,97 @@ export const UsersPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {pagedUsers.map((item) => (
-                      <tr key={item.id}>
-                        <td>
-                          <strong>{item.code}</strong>
-                        </td>
-                        <td>
-                          {item.name}{' '}
-                          {item.isCashier && <span className="admin-badge info">Thu ngân</span>}
-                        </td>
-                        <td>{item.email}</td>
-                        <td>{item.phone ?? '—'}</td>
-                        <td>
-                          {(item.branchIds?.length ? item.branchIds : [item.branchId])
-                            .map(storeName)
-                            .join(', ')}
-                        </td>
-                        <td>{item.role}</td>
-                        <td>
-                          <span
-                            className={
-                              item.status === 'LOCKED' ? 'admin-badge danger' : 'admin-badge'
-                            }
-                          >
-                            {item.status === 'LOCKED' ? 'Đã khoá' : 'Hoạt động'}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="admin-actions">
-                            <button
-                              className="admin-btn small"
-                              type="button"
-                              onClick={() => startEdit(item)}
-                              disabled={busyId === item.id || saving}
-                            >
-                              Sửa
-                            </button>
-                            {isAdmin && (
-                              <button
-                                className="admin-btn small"
-                                type="button"
-                                onClick={() => startPermissions(item)}
-                                disabled={busyId === item.id || savingPerm}
-                              >
-                                Phân quyền
-                              </button>
-                            )}
-                            {(isAdmin ||
-                              (roleKeyOf(item.role) !== 'MANAGER' &&
-                                item.id !== currentUser?.userId)) && (
-                              <button
-                                className="admin-btn small"
-                                type="button"
-                                onClick={() => void handleResetPassword(item)}
-                                disabled={busyId === item.id}
-                              >
-                                {busyId === item.id ? 'Đang lưu...' : 'Đặt lại MK'}
-                              </button>
-                            )}
-                            <button
+                    {pagedUsers.map((item) => {
+                      const canManageRow =
+                        isAdmin ||
+                        (roleKeyOf(item.role) !== 'MANAGER' && item.id !== currentUser?.userId);
+                      return (
+                        <tr key={item.id}>
+                          <td>
+                            <strong>{item.code}</strong>
+                          </td>
+                          <td>
+                            {item.name}{' '}
+                            {item.isCashier && <span className="admin-badge info">Thu ngân</span>}
+                          </td>
+                          <td>{item.email}</td>
+                          <td>{item.phone ?? '—'}</td>
+                          <td>
+                            {(item.branchIds?.length ? item.branchIds : [item.branchId])
+                              .map(storeName)
+                              .join(', ')}
+                          </td>
+                          <td>{item.role}</td>
+                          <td>
+                            <span
                               className={
-                                item.status === 'LOCKED'
-                                  ? 'admin-btn small'
-                                  : 'admin-btn small danger'
+                                item.status === 'LOCKED' ? 'admin-badge danger' : 'admin-badge'
                               }
-                              type="button"
-                              onClick={() => void handleToggleLock(item)}
-                              disabled={busyId === item.id}
                             >
-                              {busyId === item.id
-                                ? 'Đang lưu...'
-                                : item.status === 'LOCKED'
-                                  ? 'Mở khoá'
-                                  : 'Khoá'}
-                            </button>
-                            <button
-                              className="admin-btn small danger"
-                              type="button"
-                              onClick={() => void handleDelete(item)}
-                              disabled={busyId === item.id || item.id === currentUser?.userId}
-                            >
-                              Xoá
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                              {item.status === 'LOCKED' ? 'Đã khoá' : 'Hoạt động'}
+                            </span>
+                          </td>
+                          <td>
+                            {canManageRow ? (
+                              <div className="admin-actions">
+                                <button
+                                  className="admin-btn small"
+                                  type="button"
+                                  onClick={() => startEdit(item)}
+                                  disabled={busyId === item.id || saving}
+                                >
+                                  Sửa
+                                </button>
+                                {isAdmin && (
+                                  <button
+                                    className="admin-btn small"
+                                    type="button"
+                                    onClick={() => startPermissions(item)}
+                                    disabled={busyId === item.id || savingPerm}
+                                  >
+                                    Phân quyền
+                                  </button>
+                                )}
+                                <button
+                                  className="admin-btn small"
+                                  type="button"
+                                  onClick={() => void handleResetPassword(item)}
+                                  disabled={busyId === item.id}
+                                >
+                                  {busyId === item.id ? 'Đang lưu...' : 'Đặt lại MK'}
+                                </button>
+                                <button
+                                  className={
+                                    item.status === 'LOCKED'
+                                      ? 'admin-btn small'
+                                      : 'admin-btn small danger'
+                                  }
+                                  type="button"
+                                  onClick={() => void handleToggleLock(item)}
+                                  disabled={busyId === item.id}
+                                >
+                                  {busyId === item.id
+                                    ? 'Đang lưu...'
+                                    : item.status === 'LOCKED'
+                                      ? 'Mở khoá'
+                                      : 'Khoá'}
+                                </button>
+                                <button
+                                  className="admin-btn small danger"
+                                  type="button"
+                                  onClick={() => void handleDelete(item)}
+                                  disabled={busyId === item.id || item.id === currentUser?.userId}
+                                >
+                                  Xoá
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="admin-muted">Chỉ Admin</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
