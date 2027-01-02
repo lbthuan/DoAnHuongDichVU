@@ -220,7 +220,6 @@ const timeoutError = () =>
 const withTimeout = (promise, timeoutMs) =>
   new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(timeoutError()), timeoutMs);
-    if (typeof timer.unref === 'function') timer.unref();
     Promise.resolve(promise).then(
       (value) => {
         clearTimeout(timer);

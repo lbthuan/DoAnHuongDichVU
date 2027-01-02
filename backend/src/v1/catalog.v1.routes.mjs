@@ -300,8 +300,14 @@ export const updateProductV1 = async (db, auth, sku, body = {}) => {
     throw forbidden('Tài khoản không có quyền chỉnh giá bán.');
   }
 
-  const imageBase64 = typeof body?.imageBase64 === 'string' ? body.imageBase64 : '';
-  const imageMimeType = typeof body?.imageMimeType === 'string' ? body.imageMimeType : '';
+  const directImageBase64 = typeof body?.imageBase64 === 'string' ? body.imageBase64 : '';
+  const imageBase64 = directImageBase64 || (typeof input.imageBase64 === 'string' ? input.imageBase64 : '');
+  const imageMimeType =
+    (directImageBase64
+      ? typeof body?.imageMimeType === 'string'
+        ? body.imageMimeType
+        : ''
+      : input.imageMimeType) || '';
   if (imageBase64.length > 12_000_000) throw badRequest('Ảnh sản phẩm quá lớn.');
   if (imageBase64 && !['image/jpeg', 'image/png', 'image/webp'].includes(imageMimeType)) {
     throw badRequest('Định dạng ảnh chỉ hỗ trợ JPEG, PNG hoặc WebP.');
@@ -319,9 +325,7 @@ export const updateProductV1 = async (db, auth, sku, body = {}) => {
       capacityWeight: input.capacityWeight,
       appearanceDescription: input.appearanceDescription,
       minThreshold: input.minThreshold,
-      ...(input.imageBase64
-        ? { imageBase64: input.imageBase64, imageMimeType: input.imageMimeType }
-        : {}),
+      ...(imageBase64 ? { imageBase64, imageMimeType } : {}),
     });
   } catch (error) {
     if (error?.number === 2601 || error?.number === 2627) {

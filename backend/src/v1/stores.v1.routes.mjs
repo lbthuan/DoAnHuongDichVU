@@ -131,7 +131,8 @@ export const listStores = async (db, auth, query = {}) => {
 
   // ?all=true: danh sách chi nhánh để chọn đích chuyển kho. Chỉ trả tên/địa chỉ/mã
   // chi nhánh, không có dữ liệu nhạy cảm.
-  if (options.all || isAdmin) {
+  const wantAll = query.all === true || query.all === 'true' || query.all === '1';
+  if (wantAll || isAdmin) {
     const rows = await db.all('SELECT * FROM branches ORDER BY is_main_branch DESC, name');
     return { data: rows.map(mapStore), meta: { total: rows.length } };
   }
@@ -279,6 +280,7 @@ export const registerStoresV1Routes = (router) => {
   router.get(
     '/api/v1/stores',
     async ({ db, auth, query }) => listStores(db, auth, {
+      all: query.all,
       page: query.page,
       size: query.size,
     }),

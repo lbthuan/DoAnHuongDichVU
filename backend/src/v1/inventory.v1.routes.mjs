@@ -422,6 +422,19 @@ export const registerInventoryV1Routes = (router) => {
     { permission: 'import' }
   );
 
+  // 5f-bis. PATCH /api/v1/inventories/imports/:id (sửa phiếu nhập đã nhận hàng)
+  router.patch(
+    '/api/v1/inventories/imports/:id',
+    async ({ db, auth, params, req }) =>
+      inventoryService.updatePurchaseReceipt(
+        db,
+        auth,
+        params.id,
+        await readJsonBody(req, MAX_IMPORT_BODY_BYTES)
+      ),
+    { permission: 'import' }
+  );
+
   // 5g. POST /api/v1/inventories/imports (tạo phiếu nhập PENDING, chưa cộng tồn kho)
   router.post(
     '/api/v1/inventories/imports',

@@ -370,6 +370,48 @@ export const registerAuthV1Routes = (router) => {
     { permission: null }
   );
 
+  // 6. Hồ sơ cá nhân + đổi/quên mật khẩu (FR-ID-04 → FR-ID-08)
+  router.get(
+    '/api/v1/auth/profile',
+    async ({ db, auth }) => authService.profile(db, auth),
+    { permission: null }
+  );
+
+  router.patch(
+    '/api/v1/auth/profile',
+    async ({ db, auth, req }) =>
+      authService.updateProfile(db, auth, await readJsonBody(req)),
+    { permission: null }
+  );
+
+  router.post(
+    '/api/v1/auth/change-password/code',
+    async ({ db, auth, req }) =>
+      authService.requestPasswordChangeCode(db, auth, await readJsonBody(req)),
+    { permission: null }
+  );
+
+  router.post(
+    '/api/v1/auth/change-password',
+    async ({ db, auth, req }) =>
+      authService.changePassword(db, auth, await readJsonBody(req)),
+    { permission: null }
+  );
+
+  router.post(
+    '/api/v1/auth/forgot-password/code',
+    async ({ db, req }) =>
+      authService.requestForgotPasswordCode(db, await readJsonBody(req)),
+    { public: true }
+  );
+
+  router.post(
+    '/api/v1/auth/forgot-password',
+    async ({ db, req }) =>
+      authService.resetForgotPassword(db, await readJsonBody(req)),
+    { public: true }
+  );
+
   // INTERNAL: GET /internal/auth/verify — các microservice khác ủy quyền xác thực token & quyền
   router.get(
     '/internal/auth/verify',
