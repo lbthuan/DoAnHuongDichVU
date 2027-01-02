@@ -15,7 +15,6 @@ import { config } from '../src/config.mjs';
 import { corsHeaders, sendJson, sendSuccess } from '../src/http/respond.mjs';
 import { verifyToken } from '../src/middleware/auth.mjs';
 import { ENDPOINTS } from '../src/routes/index.mjs';
-import { resolveTarget } from './routing.mjs';
 
 const startedAt = Date.now();
 
