@@ -36,6 +36,11 @@ const positivePort = (value, fallback) => {
   return Number.isInteger(parsed) && parsed > 0 && parsed < 65536 ? parsed : fallback;
 };
 
+const positiveInt = (value, fallback) => {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+};
+
 const nonNegativeInt = (value, fallback) => {
   if (value === '' || value === undefined || value === null) return fallback;
   const parsed = Number(value);
@@ -93,6 +98,12 @@ export const config = {
   gatewayPort: positivePort(env('GATEWAY_PORT', ''), 5000),
   /** RabbitMQ cho giao tiếp bất đồng bộ (order.completed -> Loyalty / Integration). */
   rabbitmqUrl: env('RABBITMQ_URL', 'amqp://127.0.0.1:5672'),
+  /** Redis cache cho Report Service (tự fallback in-memory nếu chưa bật container). */
+  redisUrl: env('REDIS_URL', 'redis://127.0.0.1:6379'),
+  /** Thời gian cache tươi cho báo cáo (ms, mặc định 2 phút; cấu hình 2–5 phút). */
+  reportCacheTtlMs: positiveInt(env('REPORT_CACHE_TTL_MS', ''), 2 * 60 * 1000),
+  /** TTL vật lý giữ bản ghi cũ trên Redis (giây, mặc định 24h) để phục vụ fallback stale: true. */
+  reportCacheStaleTtlSec: positiveInt(env('REPORT_CACHE_STALE_TTL_SEC', ''), 24 * 60 * 60),
   /** Khoá xác thực gọi nội bộ giữa các microservice (127.0.0.1 / Docker network). */
   internalServiceKey: env('INTERNAL_SERVICE_KEY', 'soa-internal-dev-key-2026'),
   /** Timeout mặc định khi gọi HTTP liên service (5000ms theo đặc tả). */
