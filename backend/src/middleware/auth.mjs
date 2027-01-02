@@ -5,7 +5,7 @@
  */
 import crypto from 'node:crypto';
 import { config } from '../config.mjs';
-import { forbidden, unauthorized } from '../utils/errors.mjs';
+import { AppError, forbidden, unauthorized } from '../utils/errors.mjs';
 import {
   findAccountByUserId,
   getStaffBranchIds,
@@ -90,7 +90,7 @@ export const authenticate = async (db, req) => {
     throw unauthorized('Tài khoản không còn tồn tại.');
   }
   if (staff?.status === 'LOCKED') {
-    throw unauthorized('Tài khoản đã bị khoá, vui lòng liên hệ quản lý.');
+    throw new AppError(403, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khoá, vui lòng liên hệ quản lý.');
   }
 
   const branchIds = staff ? await getStaffBranchIds(db, staff.id) : [];

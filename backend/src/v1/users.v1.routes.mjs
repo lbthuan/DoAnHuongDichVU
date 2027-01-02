@@ -3,7 +3,7 @@
  *
  * Mỗi "user" là một hồ sơ `staff` kèm `accounts` (staffService tự tạo tài khoản khi
  * tạo nhân viên). Chỉ bọc lại staffService sẵn có; quyền `staff`; các kiểm tra chi
- * nhánh / Quản lý nằm trong service. Legacy `/api/staff` giữ nguyên cho mobile.
+ * nhánh / Quản lý nằm trong service. Toàn bộ API người dùng dùng /api/v1/users.
  *
  *   - GET    /api/v1/users                 (lọc storeId/branchId)
  *   - GET    /api/v1/users/:id

@@ -1,9 +1,10 @@
 /**
  * API Gateway — điểm vào duy nhất của hệ thống SOA (đặc tả mục 2.1).
  *
- * - Mở duy nhất cổng 5000 theo đặc tả (`GATEWAY_PORT`); app Expo trỏ vào cổng này.
- * - Chỉ phục vụ đường dẫn `/api/...` mà app đang dùng; `/api/v1/...` của đặc tả
- *   trả 501 vì hợp động tham số chưa khớp (backend dùng `branchId`, `limit`...).
+ * - Mở duy nhất cổng 5000 theo đặc tả (`GATEWAY_PORT`); app Expo và web-app trỏ vào cổng này.
+ * - Mọi API dùng đường dẫn chuẩn `/api/v1/...` (và SOAP `/soap/invoice`), phản hồi
+ *   trong một envelope v1 duy nhất. Đã gỡ hoàn toàn lớp routing cũ.
+ * - `/api/v1/...` hoặc `/soap/...` chưa mở trả 501; đường dẫn còn lại trả 404.
  * - Định tuyến theo tiền tố tới 7 service nội bộ (chỉ bind 127.0.0.1).
  * - Gắn header nội bộ X-User-Id, X-Store-Id, X-Trace-Id, X-Client-Platform
  *   (service vẫn tự xác thực token, nên header chỉ phục vụ log/đối soát).
@@ -16,69 +17,9 @@ import { config } from '../src/config.mjs';
 import { corsHeaders, sendJson, sendSuccess, sendXml, soapFaultXml } from '../src/http/respond.mjs';
 import { verifyToken } from '../src/middleware/auth.mjs';
 import { ENDPOINTS } from '../src/routes/index.mjs';
+import { resolveTarget } from './routing.mjs';
 
 const startedAt = Date.now();
-
-/** Đường dẫn app Expo đang dùng (giữ nguyên, không đổi để không phá app). */
-const LEGACY_ROUTES = [
-  { prefix: '/api/auth', service: 'identity' },
-  { prefix: '/api/branches', service: 'identity' },
-  { prefix: '/api/staff', service: 'identity' },
-  { prefix: '/api/notifications', service: 'identity' },
-  { prefix: '/api/inventory', service: 'inventory' },
-  { prefix: '/api/purchase-receipts', service: 'inventory' },
-  { prefix: '/api/purchase-drafts', service: 'inventory' },
-  { prefix: '/api/stock-transfers', service: 'inventory' },
-  { prefix: '/api/products', service: 'catalog' },
-  { prefix: '/api/orders', service: 'order' },
-  { prefix: '/api/dashboard', service: 'report' },
-];
-
-/** Đường dẫn chuẩn SOA /api/v1 đã mở cho luồng Bán hàng POS & Khuyến mãi (Bạn A). */
-const V1_ROUTES = [
-  { prefix: '/api/v1/auth', service: 'identity' },
-  { prefix: '/api/v1/products', service: 'catalog' },
-  { prefix: '/api/v1/categories', service: 'catalog' },
-  { prefix: '/api/v1/inventories', service: 'inventory' },
-  { prefix: '/api/v1/orders', service: 'order' },
-  { prefix: '/api/v1/loyalty', service: 'loyalty' },
-  { prefix: '/api/v1/stores', service: 'identity' },
-  { prefix: '/api/v1/staff', service: 'identity' },
-  { prefix: '/api/v1/users', service: 'identity' },
-  { prefix: '/api/v1/notifications', service: 'identity' },
-  { prefix: '/api/v1/reports', service: 'report' },
-];
-
-/** Đường SOAP hoá đơn điện tử & API đối soát log (Bạn B, 2026-12-18). */
-const SOAP_ROUTES = [
-  { prefix: '/soap/invoice', service: 'integration' },
-  { prefix: '/api/v1/integrations', service: 'integration' },
-];
-
-const matchesPrefix = (pathname, prefix) =>
-  pathname === prefix || pathname.startsWith(`${prefix}/`);
-
-const resolveTarget = (pathname) => {
-  for (const route of LEGACY_ROUTES) {
-    if (matchesPrefix(pathname, route.prefix)) {
-      return { service: route.service, path: pathname };
-    }
-  }
-  for (const route of V1_ROUTES) {
-    if (matchesPrefix(pathname, route.prefix)) {
-      return { service: route.service, path: pathname };
-    }
-  }
-  for (const route of SOAP_ROUTES) {
-    if (matchesPrefix(pathname, route.prefix)) {
-      return { service: route.service, path: pathname };
-    }
-  }
-  if (matchesPrefix(pathname, '/api/v1') || matchesPrefix(pathname, '/soap')) {
-    return { notImplemented: true };
-  }
-  return null;
-};
 
 const serviceHost = (service) =>
   config.serviceHosts?.[service] ??
@@ -181,6 +122,8 @@ const proxy = (req, res, target, search) => {
   if (payload?.storeId) headers['x-store-id'] = payload.storeId;
 
   const parsedUrl = new URL(req.url ?? '/', 'http://localhost');
+  // Một số route v1 (reports, users, staff, audits, transfers/imports) vẫn nhận
+  // query `branchId` như bí danh của `storeId`, nên giữ fallback để tương thích.
   const requestedStore =
     parsedUrl.searchParams.get('storeId') || parsedUrl.searchParams.get('branchId');
   if (

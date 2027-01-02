@@ -24,7 +24,7 @@ export const notificationService = {
     if (USE_MOCK) return { items: [], unreadCount: 0 };
     const { data } = await requestJson<NotificationList>(
       SERVICE_URLS.NOTIFICATIONS,
-      '/api/notifications',
+      '/api/v1/notifications',
       { params: { limit: 50 } }
     );
     return data;
@@ -32,14 +32,16 @@ export const notificationService = {
 
   async markRead(id: string): Promise<void> {
     if (USE_MOCK) return;
-    await requestJson(SERVICE_URLS.NOTIFICATIONS, `/api/notifications/${encodeURIComponent(id)}/read`, {
-      method: 'PATCH',
-    });
+    await requestJson(
+      SERVICE_URLS.NOTIFICATIONS,
+      `/api/v1/notifications/${encodeURIComponent(id)}/read`,
+      { method: 'PATCH' }
+    );
   },
 
   async markAllRead(): Promise<void> {
     if (USE_MOCK) return;
-    await requestJson(SERVICE_URLS.NOTIFICATIONS, '/api/notifications/read-all', {
+    await requestJson(SERVICE_URLS.NOTIFICATIONS, '/api/v1/notifications/read-all', {
       method: 'PATCH',
     });
   },
@@ -48,7 +50,7 @@ export const notificationService = {
     if (USE_MOCK) return 0;
     const { data } = await requestJson<{ removed: number }>(
       SERVICE_URLS.NOTIFICATIONS,
-      '/api/notifications',
+      '/api/v1/notifications',
       { method: 'DELETE', body: { ids } }
     );
     return data.removed;

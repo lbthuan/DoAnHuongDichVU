@@ -1,6 +1,6 @@
 /**
- * Lỗi có mã HTTP + mã lỗi nghiệp vụ. Error handler sẽ chuyển thành envelope
- * `{ success: false, error: { code, message, fields? } }` đúng như app đọc.
+ * Lỗi có mã HTTP + mã lỗi nghiệp vụ. Error handler chuyển thành envelope chuẩn v1
+ * `{ data: null, error: { code, message, fields? } }`.
  */
 export class AppError extends Error {
   constructor(status, code, message, fields) {

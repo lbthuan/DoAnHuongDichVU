@@ -204,40 +204,42 @@ theo bảng `staff_permissions` (7 nhóm quyền):
 
 ## API
 
-Địa chỉ: `http://localhost:5000` theo đặc tả SOA (máy khác trong LAN: `http://<IP>:5000`). Danh sách
-endpoint xem ở `GET /api`. Đường dẫn `/api/v1/...` của đặc tả trả `501 NOT_IMPLEMENTED` vì tham số chưa
-khớp; app dùng `/api/...`.
+Địa chỉ: `http://localhost:5000` theo đặc tả SOA (máy khác trong LAN: `http://<IP>:5000`). Toàn bộ API
+dùng đường dẫn `/api/v1/...` thống nhất (và SOAP `/soap/invoice`), phản hồi trong một envelope v1.
+Danh sách endpoint đang mở xem ở `GET /api`. Gateway đã gỡ lớp routing cũ: đường dẫn cũ
+trả `404 NOT_FOUND`, đường dẫn `/api/v1/...` chưa mở trả `501 NOT_IMPLEMENTED`.
 
-**Xác thực**: `POST /api/auth/login` trả `accessToken` (HMAC-SHA256, hạn 12 giờ). Mọi API khác gửi
+**Xác thực**: `POST /api/v1/auth/login` trả `accessToken` (HMAC-SHA256, hạn 12 giờ). Mọi API khác gửi
 `Authorization: Bearer <token>`.
 
 **Định dạng trả về**:
 
 ```json
-{ "success": true, "message": "Đã lưu phiếu nhập PN-001", "data": { } }
+{ "data": { }, "meta": { "message": "Đã lưu phiếu nhập PN-001" }, "error": null }
 
-{ "success": false, "error": { "code": "VALIDATION_ERROR", "message": "…", "fields": { "email": "Bắt buộc" } } }
+{ "data": null, "error": { "code": "VALIDATION_ERROR", "message": "…", "fields": { "email": "Bắt buộc" } } }
 ```
 
 **Mã lỗi thường gặp**: `400 VALIDATION_ERROR`, `401 UNAUTHORIZED` / `INVALID_CREDENTIALS`,
-`403 FORBIDDEN`, `404 NOT_FOUND`, `409` xung đột nghiệp vụ (mã phiếu trùng, đơn đã huỷ…),
+`403 FORBIDDEN` / `ACCOUNT_LOCKED`, `404 NOT_FOUND`, `409` xung đột nghiệp vụ (mã phiếu trùng, đơn đã huỷ…),
 `429 LOGIN_RATE_LIMITED` (5 lần sai / 15 phút), `500 INTERNAL_ERROR`.
-`POST /api/staff/:id/reset-password` (và `/api/v1/users/:id/reset-password`) trả mật khẩu tạm
-ngẫu nhiên 8 ký tự trong trường `temporaryPassword` — chỉ hiện một lần.
+`POST /api/v1/users/:id/reset-password` trả mật khẩu tạm ngẫu nhiên 8 ký tự trong trường
+`temporaryPassword` — chỉ hiện một lần.
 
 | Nhóm | Endpoint |
 |---|---|
-| Xác thực | `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/activity`, `GET/PATCH /api/auth/profile`, `POST /api/auth/change-password` |
-| Chi nhánh | `GET /api/branches` |
-| Tổng quan | `GET /api/dashboard/overview`, `GET /api/dashboard/revenue-chart`, `GET /api/dashboard/top-products` |
-| Đơn hàng | `GET /api/orders`, `GET /api/orders/:id`, `PATCH /api/orders/:id/cancel` |
-| Tồn kho | `GET /api/inventory`, `GET /api/inventory/expiry-lots`, `GET /api/inventory/expired-disposals`, `POST /api/inventory/expired-disposals`, `GET /api/inventory/expired-disposals/:id/evidence`, `PATCH /api/products/:sku/price` |
-| Nhập hàng | `POST /api/purchase-receipts`, `PATCH /api/purchase-receipts/:id`, `GET/PUT/DELETE /api/purchase-drafts[/:id]` |
-| Phiếu kho | `GET/POST /api/stock-transfers`, `PATCH /api/stock-transfers/:id/receive`, `…/report-shortage`, `…/cancel` |
-| Nhân viên | `GET/POST /api/staff`, `PATCH /api/staff/:id`, `PATCH /api/staff/:id/permissions`, `…/lock`, `…/unlock`, `POST /api/staff/:id/reset-password`, `DELETE /api/staff/:id` |
-| Thông báo | `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`, `DELETE /api/notifications` (body `ids`) |
+| Xác thực | `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/auth/heartbeat`, `GET/PATCH /api/v1/auth/profile`, `POST /api/v1/auth/change-password`, `POST /api/v1/auth/forgot-password` |
+| Chi nhánh | `GET /api/v1/stores`, `POST/PUT/DELETE /api/v1/stores[/:id]` |
+| Tổng quan | `GET /api/v1/reports/dashboard`, `/api/v1/reports/revenue`, `/api/v1/reports/top-products`, `/api/v1/reports/stores-comparison` |
+| Đơn hàng | `GET/POST /api/v1/orders`, `GET /api/v1/orders/:orderId`, `POST /api/v1/orders/:orderId/cancel`, `POST /api/v1/orders/preview` |
+| Tồn kho | `GET /api/v1/inventories`, `GET/POST /api/v1/inventories/expired-disposals`, `GET /api/v1/inventories/expiry-lots`, `PATCH /api/v1/products/:sku/price` |
+| Nhập hàng | `GET/POST /api/v1/inventories/imports`, `PATCH /api/v1/inventories/imports/:id`, `GET/PUT/DELETE /api/v1/inventories/purchase-drafts[/:id]` |
+| Phiếu kho | `GET/POST /api/v1/inventories/transfers`, `POST /api/v1/inventories/transfers/:id/receive`, `…/report-shortage`, `…/cancel` |
+| Nhân viên | `GET/POST /api/v1/users`, `PATCH /api/v1/users/:id`, `PATCH /api/v1/users/:id/permissions`, `POST …/lock`, `POST …/unlock`, `POST …/reset-password`, `DELETE /api/v1/users/:id` |
+| Thông báo | `GET /api/v1/notifications`, `PATCH /api/v1/notifications/:id/read`, `PATCH /api/v1/notifications/read-all`, `DELETE /api/v1/notifications` (body `ids`) |
 
-Hợp đồng chi tiết: `backend/BACKEND_API_SPEC.md` và `backend/docs/expired-disposals-api.md`.
+Hợp đồng chi tiết: `GET /api` (nguồn thật) và `backend/docs/expired-disposals-api.md`;
+`backend/BACKEND_API_SPEC.md` là hợp đồng cũ trước khi thống nhất `/api/v1/...`.
 
 **SOAP hoá đơn điện tử (giả lập)**: `GET /soap/invoice?wsdl`, `POST /soap/invoice` (nhận XML
 `InvoiceRequest`, trả `InvoiceResponse` hoặc `soap:Fault`), log ở `GET /api/v1/integrations/invoices/logs`
