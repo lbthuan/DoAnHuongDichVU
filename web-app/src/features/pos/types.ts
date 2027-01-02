@@ -38,6 +38,7 @@ export interface StoreInventoryItem {
   minQuantity: number;
   isLowStock: boolean;
   productStatus: string;
+  updatedAt?: string;
 }
 
 export interface CartItem {
@@ -59,6 +60,27 @@ export interface LoyaltyCustomer {
   currentPoints: number;
   lifetimePoints: number;
   tier: 'MEMBER' | 'SILVER' | 'GOLD' | 'PLATINUM';
+}
+
+export interface CustomerPointTransaction {
+  transactionId: string;
+  orderId: string | null;
+  type: 'EARN' | 'REDEEM' | string;
+  points: number;
+  balanceAfter: number;
+  description: string | null;
+  createdAt: string;
+}
+
+export interface CustomerPointsResult {
+  customerId: string;
+  fullName: string;
+  phone: string;
+  tier: 'MEMBER' | 'SILVER' | 'GOLD' | 'PLATINUM';
+  currentPoints: number;
+  lifetimePoints: number;
+  history: CustomerPointTransaction[];
+  meta: { page: number; size: number; total: number };
 }
 
 export interface LoyaltyVoucher {
@@ -134,6 +156,7 @@ export interface PosOrder {
   totalAmount: number;
   pointsEarned: number;
   cancelReason: string | null;
+  cancelledAt?: string | null;
   createdAt: string;
   items: Array<{
     itemId: string;

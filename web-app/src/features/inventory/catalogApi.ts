@@ -15,6 +15,7 @@ export interface Product {
   status: ProductStatus;
   minThreshold: number;
   imageFile: string | null;
+  imageUrl?: string | null;
 }
 
 export interface ProductInput {
@@ -28,6 +29,9 @@ export interface ProductInput {
   minThreshold: number;
   capacityWeight?: string;
   appearanceDescription?: string;
+  imageUrl?: string;
+  imageBase64?: string;
+  imageMimeType?: string;
 }
 
 export interface ProductUpdateInput {
@@ -40,12 +44,16 @@ export interface ProductUpdateInput {
   minThreshold: number;
   capacityWeight?: string;
   appearanceDescription?: string;
+  imageUrl?: string;
+  imageBase64?: string;
+  imageMimeType?: string;
 }
 
 export interface Category {
   id: string;
   categoryId: string;
   name: string;
+  description?: string | null;
   productCount: number;
 }
 
@@ -126,22 +134,20 @@ export const deleteProduct = async (sku: string): Promise<void> => {
 };
 
 export const getProductImage = async (sku: string): Promise<string | null> => {
-  const res = await requestV1<{ mimeType?: string; base64?: string } | string | null>(
+  const res = await requestV1<{ mimeType?: string; base64?: string; imageUrl?: string } | string | null>(
     `/api/v1/products/${encodeURIComponent(sku)}/image`
   );
   const data = res.data;
   if (!data) return null;
   if (typeof data === 'string') return data;
+  if (data.imageUrl) return data.imageUrl;
   if (data.mimeType && data.base64) {
     return `data:${data.mimeType};base64,${data.base64}`;
   }
   return null;
 };
 
-export const updateProductPrice = async (
-  sku: string,
-  price: number
-): Promise<void> => {
+export const updateProductPrice = async (sku: string, price: number): Promise<void> => {
   await requestV1(`/api/v1/products/${encodeURIComponent(sku)}/price`, {
     method: 'PATCH',
     body: { price },
@@ -156,18 +162,22 @@ export const listCategories = async (
   return { items: res.data ?? [], total: res.meta?.total ?? res.data?.length ?? 0 };
 };
 
-export const createCategory = async (name: string): Promise<Category> => {
+export const createCategory = async (name: string, description?: string): Promise<Category> => {
   const res = await requestV1<Category>('/api/v1/categories', {
     method: 'POST',
-    body: { name },
+    body: { name, ...(description?.trim() ? { description: description.trim() } : {}) },
   });
   return res.data;
 };
 
-export const updateCategory = async (id: string, name: string): Promise<Category> => {
+export const updateCategory = async (
+  id: string,
+  name: string,
+  description?: string
+): Promise<Category> => {
   const res = await requestV1<Category>(`/api/v1/categories/${encodeURIComponent(id)}`, {
     method: 'PUT',
-    body: { name },
+    body: { name, description: description?.trim() ?? '' },
   });
   return res.data;
 };

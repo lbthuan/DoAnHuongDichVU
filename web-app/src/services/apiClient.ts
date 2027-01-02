@@ -27,7 +27,13 @@ export const tokenStorage = {
   saveSession: (accessToken: string, refreshToken: string | null, user: unknown) => {
     localStorage.setItem(TOKEN_STORAGE_KEY, accessToken);
     if (refreshToken) localStorage.setItem(REFRESH_STORAGE_KEY, refreshToken);
-    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+    if (user !== undefined) {
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+    }
+  },
+  updateTokens: (accessToken: string, refreshToken?: string | null) => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, accessToken);
+    if (refreshToken) localStorage.setItem(REFRESH_STORAGE_KEY, refreshToken);
   },
   clear: () => {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -47,7 +53,54 @@ export interface V1Envelope<T> {
   data: T;
   meta?: { page: number; size: number; total: number };
   stale?: boolean;
+  message?: string;
   error: { code: string; message: string; fields?: Record<string, string> } | null;
+}
+
+/**
+ * Chống race condition khi nhiều request song song cùng nhận HTTP 401:
+ * tất cả dùng chung 1 lượt POST /api/v1/auth/refresh duy nhất.
+ */
+let refreshInFlight: Promise<string | null> | null = null;
+
+async function refreshAccessTokenOnce(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+
+  const refreshToken = tokenStorage.getRefreshToken();
+  if (!refreshToken) return null;
+
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'X-Client-Platform': 'web',
+        },
+        body: JSON.stringify({ refreshToken }),
+      });
+
+      if (!response.ok) return null;
+
+      const json = (await response.json().catch(() => null)) as V1Envelope<{
+        accessToken?: string;
+        refreshToken?: string;
+      }> | null;
+
+      const nextAccess = json?.data?.accessToken;
+      if (!nextAccess) return null;
+
+      tokenStorage.updateTokens(nextAccess, json?.data?.refreshToken ?? null);
+      return nextAccess;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
 }
 
 export async function requestV1<T>(
@@ -57,6 +110,7 @@ export async function requestV1<T>(
     body?: unknown;
     idempotencyKey?: string;
     skipAuthRedirect?: boolean;
+    _retriedAfterRefresh?: boolean;
   } = {}
 ): Promise<V1Envelope<T>> {
   const method = options.method ?? 'GET';
@@ -91,16 +145,33 @@ export async function requestV1<T>(
     );
   }
 
+  // Tự động gọi POST /api/v1/auth/refresh 1 lần khi gặp 401 rồi retry request gốc.
+  const isRefreshEndpoint = path.startsWith('/api/v1/auth/refresh');
+  if (
+    response.status === 401 &&
+    !options.skipAuthRedirect &&
+    !options._retriedAfterRefresh &&
+    !isRefreshEndpoint
+  ) {
+    const nextToken = await refreshAccessTokenOnce();
+    if (nextToken) {
+      return requestV1<T>(path, {
+        ...options,
+        _retriedAfterRefresh: true,
+      });
+    }
+    tokenStorage.clear();
+    window.dispatchEvent(new Event('pos:unauthorized'));
+  } else if (response.status === 401 && !options.skipAuthRedirect) {
+    tokenStorage.clear();
+    window.dispatchEvent(new Event('pos:unauthorized'));
+  }
+
   let json: V1Envelope<T> | null = null;
   try {
     json = (await response.json()) as V1Envelope<T>;
   } catch {
     json = null;
-  }
-
-  if (response.status === 401 && !options.skipAuthRedirect) {
-    tokenStorage.clear();
-    window.dispatchEvent(new Event('pos:unauthorized'));
   }
 
   if (!response.ok || json?.error) {

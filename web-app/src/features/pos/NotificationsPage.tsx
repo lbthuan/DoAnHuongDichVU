@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { AppLayout } from '../../components/AppLayout';
 import { ApiClientError } from '../../services/apiClient';
-import { useAuth } from '../../context/AuthContext';
 import {
   deleteNotifications,
   listNotifications,
@@ -33,7 +32,6 @@ const formatDateTime = (iso: string | null | undefined): string => {
 };
 
 export const NotificationsPage: React.FC = () => {
-  const { user, logout } = useAuth();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
@@ -112,102 +110,86 @@ export const NotificationsPage: React.FC = () => {
   };
 
   return (
-    <div className="admin-shell">
-      <div className="admin-container">
-        <div className="admin-topbar">
-          <div>
-            <h1>Thông báo</h1>
-            <p>
-              Thông báo của tài khoản bạn · Chưa đọc: <strong>{unreadCount}</strong>
-            </p>
-          </div>
-          <nav className="admin-nav">
-            {user?.role === 'ADMIN' && (
-              <Link className="admin-link" to="/admin/stores">
-                Quản trị
-              </Link>
-            )}
-            {user?.role === 'MANAGER' && (
-              <Link className="admin-link" to="/catalog-inventory/products">
-                Sản phẩm & kho
-              </Link>
-            )}
-            <Link className="admin-link" to="/pos">
-              ← Về quầy bán hàng
-            </Link>
-            <button type="button" className="admin-link" onClick={() => void logout()}>
-              Đăng xuất
-            </button>
-          </nav>
+    <AppLayout
+      title="Thông báo"
+      subtitle={`Thông báo của tài khoản bạn · Chưa đọc: ${unreadCount}`}
+      actions={
+        <>
+          <button
+            className="admin-btn small"
+            type="button"
+            onClick={() => void handleMarkAllRead()}
+            disabled={busy || unreadCount === 0}
+          >
+            Đánh dấu tất cả đã đọc
+          </button>
+          <button
+            className="admin-btn small danger"
+            type="button"
+            onClick={() => void handleDeleteSelected()}
+            disabled={busy || selected.length === 0}
+          >
+            Xoá đã chọn ({selected.length})
+          </button>
+        </>
+      }
+    >
+      {notice && <div className="admin-banner success">{notice}</div>}
+      {error && <div className="admin-banner error">{error}</div>}
+
+      <div className="admin-card">
+        <div className="admin-card-head">
+          <h2>Danh sách thông báo ({items.length})</h2>
+          <button
+            className="admin-btn small"
+            type="button"
+            onClick={() => void load()}
+            disabled={loading}
+          >
+            Làm mới
+          </button>
         </div>
 
-        {notice && <div className="admin-banner success">{notice}</div>}
-        {error && <div className="admin-banner error">{error}</div>}
-
-        <div className="admin-card">
-          <div className="admin-topbar" style={{ marginBottom: 12 }}>
-            <h2>Danh sách thông báo ({items.length})</h2>
-            <div className="admin-actions">
-              <button
-                className="admin-btn small"
-                type="button"
-                onClick={() => void handleMarkAllRead()}
-                disabled={busy || unreadCount === 0}
+        {loading ? (
+          <div className="admin-empty">Đang tải thông báo...</div>
+        ) : items.length === 0 ? (
+          <div className="admin-empty">Không có thông báo nào.</div>
+        ) : (
+          <div className="notification-list">
+            {items.map((item) => (
+              <div
+                key={item.id}
+                className={item.isRead ? 'notification-item' : 'notification-item unread'}
               >
-                Đánh dấu tất cả đã đọc
-              </button>
-              <button
-                className="admin-btn small danger"
-                type="button"
-                onClick={() => void handleDeleteSelected()}
-                disabled={busy || selected.length === 0}
-              >
-                Xoá đã chọn ({selected.length})
-              </button>
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="admin-empty">Đang tải thông báo...</div>
-          ) : items.length === 0 ? (
-            <div className="admin-empty">Không có thông báo nào.</div>
-          ) : (
-            <div className="notification-list">
-              {items.map((item) => (
-                <div
-                  key={item.id}
-                  className={item.isRead ? 'notification-item' : 'notification-item unread'}
-                >
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(item.id)}
-                    onChange={() => toggleSelected(item.id)}
-                    aria-label={`Chọn thông báo ${item.title}`}
-                  />
-                  <div className="notification-body">
-                    <div className="notification-title">
-                      {item.title}
-                      {!item.isRead && <span className="admin-badge">Chưa đọc</span>}
-                    </div>
-                    <div className="notification-message">{item.message}</div>
-                    <div className="notification-time">{formatDateTime(item.createdAt)}</div>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(item.id)}
+                  onChange={() => toggleSelected(item.id)}
+                  aria-label={`Chọn thông báo ${item.title}`}
+                />
+                <div className="notification-body">
+                  <div className="notification-title">
+                    {item.title}
+                    {!item.isRead && <span className="admin-badge info">Chưa đọc</span>}
                   </div>
-                  {!item.isRead && (
-                    <button
-                      className="admin-btn small"
-                      type="button"
-                      onClick={() => void handleMarkRead(item)}
-                      disabled={busy}
-                    >
-                      Đã đọc
-                    </button>
-                  )}
+                  <div className="notification-message">{item.message}</div>
+                  <div className="notification-time">{formatDateTime(item.createdAt)}</div>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
+                {!item.isRead && (
+                  <button
+                    className="admin-btn small"
+                    type="button"
+                    onClick={() => void handleMarkRead(item)}
+                    disabled={busy}
+                  >
+                    Đã đọc
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
-    </div>
+    </AppLayout>
   );
 };

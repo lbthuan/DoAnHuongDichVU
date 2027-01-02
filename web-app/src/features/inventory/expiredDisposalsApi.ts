@@ -31,6 +31,14 @@ export interface ExpiredDisposal {
   createdAt: string;
 }
 
+export interface DisposalEvidenceFile {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  dataBase64: string;
+  createdAt?: string;
+}
+
 export interface ExpiredDisposalCreateInput {
   branchId: string;
   sku: string;
@@ -45,26 +53,27 @@ export interface ExpiredDisposalCreateInput {
 }
 
 export const listExpiryLots = async (
-  branchId: string,
+  branchId?: string,
   sku?: string,
   status: 'ALL' | 'EXPIRED' | 'UPCOMING' = 'ALL'
 ): Promise<ExpiryLot[]> => {
-  const params = new URLSearchParams({
-    branchId,
-    status,
-  });
+  const params = new URLSearchParams({ status });
+  if (branchId) params.set('branchId', branchId);
   if (sku) params.set('sku', sku);
   const res = await requestV1<ExpiryLot[]>(`/api/v1/inventories/expiry-lots?${params}`);
   return res.data ?? [];
 };
 
 export const listExpiredDisposals = async (
-  branchId: string,
+  branchId?: string,
   limit = 50,
   offset = 0
 ): Promise<ExpiredDisposal[]> => {
-  const params = new URLSearchParams({ branchId, limit: String(limit), offset: String(offset) });
-  const res = await requestV1<ExpiredDisposal[]>(`/api/v1/inventories/expired-disposals?${params}`);
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (branchId) params.set('branchId', branchId);
+  const res = await requestV1<ExpiredDisposal[]>(
+    `/api/v1/inventories/expired-disposals?${params}`
+  );
   return res.data ?? [];
 };
 
@@ -76,4 +85,13 @@ export const createExpiredDisposal = async (
     body: input,
   });
   return res.data;
+};
+
+export const getDisposalEvidence = async (
+  disposalId: string
+): Promise<DisposalEvidenceFile[]> => {
+  const res = await requestV1<DisposalEvidenceFile[]>(
+    `/api/v1/inventories/expired-disposals/${encodeURIComponent(disposalId)}/evidence`
+  );
+  return res.data ?? [];
 };

@@ -1,17 +1,19 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { LoginPage } from './features/pos/LoginPage';
+import { LoginPage, defaultRouteForRole } from './features/pos/LoginPage';
 import { PosPage } from './features/pos/PosPage';
 import { ReceiptPage } from './features/pos/ReceiptPage';
 import { StoresPage } from './features/admin/StoresPage';
 import { PromotionsPage } from './features/admin/PromotionsPage';
 import { ReportsPage } from './features/admin/ReportsPage';
+import { OrdersPage } from './features/admin/OrdersPage';
 import { InvoiceLogsPage } from './features/admin/InvoiceLogsPage';
 import { UsersPage } from './features/admin/UsersPage';
 import { NotificationsPage } from './features/pos/NotificationsPage';
 import { ProductsPage } from './features/inventory/ProductsPage';
 import { CategoriesPage } from './features/inventory/CategoriesPage';
+import { InventoriesPage } from './features/inventory/InventoriesPage';
 import { TransfersPage } from './features/inventory/TransfersPage';
 import { AlertsPage } from './features/inventory/AlertsPage';
 import { AuditsPage } from './features/inventory/AuditsPage';
@@ -30,8 +32,16 @@ const RequireRole: React.FC<{ roles: string[]; children: React.ReactNode }> = ({
 }) => {
   const { user } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
-  if (!roles.includes(user.role)) return <Navigate to="/pos" replace />;
+  if (!roles.includes(user.role)) {
+    return <Navigate to={defaultRouteForRole(user.role)} replace />;
+  }
   return <>{children}</>;
+};
+
+const HomeRedirect: React.FC = () => {
+  const { user } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  return <Navigate to={defaultRouteForRole(user.role)} replace />;
 };
 
 export const App: React.FC = () => (
@@ -39,7 +49,9 @@ export const App: React.FC = () => (
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        {/* Module Bạn A: Bán hàng POS & In hóa đơn (web-app/src/features/pos/) */}
+        <Route path="/" element={<HomeRedirect />} />
+
+        {/* Quầy bán hàng POS & Hóa đơn */}
         <Route
           path="/pos"
           element={
@@ -56,8 +68,33 @@ export const App: React.FC = () => (
             </RequireAuth>
           }
         />
-        {/* Module Bạn B — Quản trị (/admin/*) và Sản phẩm & Kho (/catalog-inventory/*) */}
-        <Route path="/admin" element={<Navigate to="/admin/stores" replace />} />
+        <Route
+          path="/notifications"
+          element={
+            <RequireAuth>
+              <NotificationsPage />
+            </RequireAuth>
+          }
+        />
+
+        {/* Phân hệ Quản trị (/admin/*) */}
+        <Route path="/admin" element={<Navigate to="/admin/reports" replace />} />
+        <Route
+          path="/admin/reports"
+          element={
+            <RequireRole roles={['ADMIN', 'MANAGER']}>
+              <ReportsPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="/admin/orders"
+          element={
+            <RequireRole roles={['ADMIN', 'MANAGER']}>
+              <OrdersPage />
+            </RequireRole>
+          }
+        />
         <Route
           path="/admin/stores"
           element={
@@ -75,27 +112,11 @@ export const App: React.FC = () => (
           }
         />
         <Route
-          path="/admin/reports"
-          element={
-            <RequireRole roles={['ADMIN', 'MANAGER']}>
-              <ReportsPage />
-            </RequireRole>
-          }
-        />
-        <Route
           path="/admin/users"
           element={
             <RequireRole roles={['ADMIN', 'MANAGER']}>
               <UsersPage />
             </RequireRole>
-          }
-        />
-        <Route
-          path="/notifications"
-          element={
-            <RequireAuth>
-              <NotificationsPage />
-            </RequireAuth>
           }
         />
         <Route
@@ -106,7 +127,12 @@ export const App: React.FC = () => (
             </RequireRole>
           }
         />
-        <Route path="/catalog-inventory" element={<Navigate to="/catalog-inventory/products" replace />} />
+
+        {/* Phân hệ Sản phẩm & Kho (/catalog-inventory/*) */}
+        <Route
+          path="/catalog-inventory"
+          element={<Navigate to="/catalog-inventory/inventories" replace />}
+        />
         <Route
           path="/catalog-inventory/products"
           element={
@@ -120,6 +146,14 @@ export const App: React.FC = () => (
           element={
             <RequireRole roles={['ADMIN', 'MANAGER']}>
               <CategoriesPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="/catalog-inventory/inventories"
+          element={
+            <RequireRole roles={['ADMIN', 'MANAGER']}>
+              <InventoriesPage />
             </RequireRole>
           }
         />
@@ -163,7 +197,8 @@ export const App: React.FC = () => (
             </RequireRole>
           }
         />
-        <Route path="*" element={<Navigate to="/pos" replace />} />
+
+        <Route path="*" element={<HomeRedirect />} />
       </Routes>
     </BrowserRouter>
   </AuthProvider>
