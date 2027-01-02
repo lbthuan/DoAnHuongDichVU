@@ -13,6 +13,7 @@
  */
 import { config } from '../config.mjs';
 import { effectiveRevenueBranchId } from '../middleware/auth.mjs';
+import { getProfitMetrics } from '../repositories/dashboard.repository.mjs';
 import { AppError, badRequest } from '../utils/errors.mjs';
 
 export const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -345,6 +346,8 @@ export const getDashboardReport = async (db, auth, query = {}, now = new Date())
       ...orderParams
     );
 
+    const profit = await getProfitMetrics(db, range.fromDate, range.toDate, branchId);
+
     return {
       range: baseRangePayload(range, branchId),
       revenue: totals.revenue,
@@ -356,6 +359,8 @@ export const getDashboardReport = async (db, auth, query = {}, now = new Date())
         totals.orderCount > 0 ? Math.round(totals.revenue / totals.orderCount) : 0,
       lowStockItemCount: Number(lowStock?.total ?? 0),
       activeStaffCount: Number(activeStaff?.total ?? 0),
+      profitAmount: profit.profitAmount,
+      profitIsEstimated: profit.profitIsEstimated,
     };
   });
 

@@ -109,9 +109,6 @@ export const getById = async (db, auth, staffId) => {
 };
 
 export const create = async (db, auth, body) => {
-  if (!isEmailConfigured()) {
-    throw new AppError(503, 'EMAIL_NOT_CONFIGURED', 'Chưa cấu hình SMTP. Hãy cấu hình email trước khi tạo tài khoản nhân viên.');
-  }
   const name = asText(body.name);
   const email = asText(body.email).toLowerCase();
   const phone = asText(body.phone);
@@ -156,6 +153,12 @@ export const create = async (db, auth, body) => {
   const rawPassword = typeof body.password === 'string' ? body.password.trim() : '';
   if (rawPassword && rawPassword.length < 6) {
     throw badRequest('Mật khẩu đăng nhập cần ít nhất 6 ký tự.', { password: 'Tối thiểu 6 ký tự' });
+  }
+
+  // Chỉ kiểm tra SMTP sau khi dữ liệu/quyền/trùng email đã hợp lệ: trùng email
+  // luôn trả 409 trước, và không tạo nhân viên khi không gửi được mail.
+  if (!isEmailConfigured()) {
+    throw new AppError(503, 'EMAIL_NOT_CONFIGURED', 'Chưa cấu hình SMTP. Hãy cấu hình email trước khi tạo tài khoản nhân viên.');
   }
 
   const roleKey = roleKeyOf(role);

@@ -1,7 +1,7 @@
 /**
  * Integration Service — cổng 5006 (đặc tả 2.7).
- * Chưa triển khai hoá đơn điện tử / SOAP; service mở sẵn cổng và GET /health
- * để gateway báo trạng thái. Endpoint /api/v1/integrations/* và /soap/invoice trả 501.
+ * Phục vụ SOAP /soap/invoice (WSDL + đồng bộ hoá đơn điện tử giả lập) và log
+ * đối soát /api/v1/integrations/invoices/logs; ghi log vào bảng invoice_sync_logs.
  */
 import { config } from '../../src/config.mjs';
 import { registerServiceRoutes } from '../../src/routes/index.mjs';

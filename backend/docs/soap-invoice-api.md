@@ -82,7 +82,7 @@ Kết quả mong đợi (HTTP 400):
 **4. Xem log (cần token Admin)**
 
 ```bash
-TOKEN=$(curl -s -X POST "http://localhost:5000/api/auth/login" \
+TOKEN=$(curl -s -X POST "http://localhost:5000/api/v1/auth/login" \
   -H "Content-Type: application/json" \
   -d '{"email":"admin@storeops.vn","password":"123456"}' \
   | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).data.accessToken))")

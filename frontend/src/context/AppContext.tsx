@@ -25,6 +25,7 @@ import {
   authService,
   inventoryService,
   orderService,
+  setAccountLockedHandler,
   setUnauthorizedHandler,
   staffService,
   SubmitPurchaseInput,
@@ -235,6 +236,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     return () => setUnauthorizedHandler(null);
   }, []);
+
+  useEffect(() => {
+    setAccountLockedHandler(() => {
+      authService.logout();
+      setIsAuthenticated(false);
+      showError(
+        new Error('Tài khoản đã bị khoá. Vui lòng liên hệ quản lý chi nhánh.'),
+        'Tài khoản đã bị khoá. Vui lòng liên hệ quản lý chi nhánh.'
+      );
+      router.replace('/login' as any);
+    });
+    return () => setAccountLockedHandler(null);
+  }, [showError]);
 
   const refreshAll = useCallback(async (user?: User, branchOverride?: string) => {
     if (USE_MOCK) {

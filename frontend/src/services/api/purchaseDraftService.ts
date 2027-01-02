@@ -46,7 +46,7 @@ export const purchaseDraftService = {
     if (USE_MOCK) return [];
     const { data } = await requestJson<PurchaseDraft[]>(
       SERVICE_URLS.INVENTORY,
-      '/api/purchase-drafts'
+      '/api/v1/inventories/purchase-drafts'
     );
     return data;
   },
@@ -57,7 +57,7 @@ export const purchaseDraftService = {
     }
     const { data } = await requestJson<PurchaseDraft>(
       SERVICE_URLS.INVENTORY,
-      `/api/purchase-drafts/${encodeURIComponent(id)}`,
+      `/api/v1/inventories/purchase-drafts/${encodeURIComponent(id)}`,
       { method: 'PUT', body: input }
     );
     return data;
@@ -67,7 +67,7 @@ export const purchaseDraftService = {
     if (USE_MOCK) return;
     await requestJson<null>(
       SERVICE_URLS.INVENTORY,
-      `/api/purchase-drafts/${encodeURIComponent(id)}`,
+      `/api/v1/inventories/purchase-drafts/${encodeURIComponent(id)}`,
       { method: 'DELETE' }
     );
   },

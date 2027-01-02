@@ -124,7 +124,9 @@ const createMemoryDb = () => {
         return { changes: 1 };
       }
       if (sql.startsWith('UPDATE products SET name = ?')) {
-        const [name, category, categoryId, unit, barcode, capacityWeight, appearanceDescription, minThreshold, sku] = params;
+        const hasImage = sql.includes('image_mime_type = ?');
+        const [name, category, categoryId, unit, barcode, capacityWeight, appearanceDescription, minThreshold] = params;
+        const sku = params[params.length - 1];
         const row = findSku(sku);
         if (!row) return { changes: 0 };
         Object.assign(row, {
@@ -137,6 +139,10 @@ const createMemoryDb = () => {
           appearance_description: appearanceDescription,
           min_threshold: minThreshold,
         });
+        if (hasImage) {
+          row.image_mime_type = params[8];
+          row.image_base64 = params[9];
+        }
         return { changes: 1 };
       }
       if (sql.startsWith('UPDATE products SET cost_price = ?')) {
@@ -321,6 +327,56 @@ test('M8: sửa sản phẩm trùng barcode với sản phẩm khác bị chặn
     minThreshold: 12,
   });
   assert.equal(same.data.barcode, '8934683014011');
+});
+
+test('M8: PATCH /api/v1/products/:sku lưu ảnh imageBase64/imageMimeType, chặn MIME không hợp lệ', async () => {
+  const db = createMemoryDb();
+  const updated = await updateProductV1(db, ADMIN, 'SP-001', {
+    name: 'Nước suối Aquafina 500ml',
+    category: 'Đồ uống',
+    unit: 'chai',
+    minThreshold: 12,
+    imageBase64: 'iVBORw0KGgo=',
+    imageMimeType: 'image/png',
+  });
+  assert.equal(updated.data.sku, 'SP-001');
+  assert.equal(updated.message, 'Đã cập nhật thông tin sản phẩm.');
+  assert.equal(db.rows[0].image_base64, 'iVBORw0KGgo=');
+  assert.equal(db.rows[0].image_mime_type, 'image/png');
+
+  const router = createRouter();
+  registerCatalogV1Routes(router);
+  const match = router.match('PATCH', '/api/v1/products/SP-001');
+  const req = Readable.from([
+    Buffer.from(
+      JSON.stringify({
+        name: 'Nước suối Aquafina 500ml',
+        category: 'Đồ uống',
+        unit: 'chai',
+        minThreshold: 12,
+        imageBase64: 'abc123',
+        imageMimeType: 'image/jpeg',
+      }),
+      'utf8'
+    ),
+  ]);
+  const routed = await match.route.handler({ db, auth: ADMIN, params: match.params, req });
+  assert.equal(routed.message, 'Đã cập nhật thông tin sản phẩm.');
+  assert.equal(db.rows[0].image_base64, 'abc123');
+  assert.equal(db.rows[0].image_mime_type, 'image/jpeg');
+
+  await assert.rejects(
+    () =>
+      updateProductV1(db, ADMIN, 'SP-001', {
+        name: 'Nước suối Aquafina 500ml',
+        category: 'Đồ uống',
+        unit: 'chai',
+        minThreshold: 12,
+        imageBase64: 'abc123',
+        imageMimeType: 'image/gif',
+      }),
+    (err) => err instanceof AppError && err.status === 400
+  );
 });
 
 test('PUT /api/v1/products/:productId: sửa sản phẩm, chặn đổi SKU và SKU không tồn tại', async () => {

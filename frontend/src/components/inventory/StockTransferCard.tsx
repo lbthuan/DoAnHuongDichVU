@@ -1,15 +1,18 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../constants/Colors';
-import { StockTransferNote, StockTransferStatus } from '../../types';
-import { formatDateTime } from '../../utils/format';
+import React from "react";
+import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { Colors } from "../../constants/Colors";
+import { StockTransferNote, StockTransferStatus } from "../../types";
+import { formatDateTime } from "../../utils/format";
 
-const STATUS_CONFIG: Record<StockTransferStatus, { label: string; bg: string; text: string }> = {
-  PENDING: { label: 'Chờ nhận', bg: '#FEF3C7', text: '#92400E' },
-  RECEIVED: { label: 'Đã nhận', bg: '#DCFCE7', text: '#166534' },
-  SHORTAGE: { label: 'Báo thiếu', bg: '#FFEDD5', text: '#9A3412' },
-  CANCELLED: { label: 'Đã huỷ', bg: '#FEE2E2', text: '#991B1B' },
+const STATUS_CONFIG: Record<
+  StockTransferStatus,
+  { label: string; bg: string; text: string }
+> = {
+  PENDING: { label: "Chờ nhận", bg: "#FEF3C7", text: "#92400E" },
+  RECEIVED: { label: "Đã nhận", bg: "#DCFCE7", text: "#166534" },
+  SHORTAGE: { label: "Báo thiếu", bg: "#FFEDD5", text: "#9A3412" },
+  CANCELLED: { label: "Đã huỷ", bg: "#FEE2E2", text: "#991B1B" },
 };
 
 interface StockTransferCardProps {
@@ -32,38 +35,52 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
   onEdit,
 }) => {
   const status = STATUS_CONFIG[note.status];
-  const isImport = note.type === 'IMPORT';
-  const isPending = note.status === 'PENDING';
+  const isImport = note.type === "IMPORT";
+  const isPending = note.status === "PENDING";
   const canRespond = isPending && !!onReceive;
   const fromBranchName = note.fromBranchName ?? branchName(note.fromBranchId);
   const toBranchName = note.toBranchName ?? branchName(note.toBranchId);
 
-  const shortageLines = (note.shortageItems ?? []).filter((line) => line.missingQuantity > 0);
-  const totalMissing = shortageLines.reduce((sum, line) => sum + line.missingQuantity, 0);
+  const shortageLines = (note.shortageItems ?? []).filter(
+    (line) => line.missingQuantity > 0,
+  );
+  const totalMissing = shortageLines.reduce(
+    (sum, line) => sum + line.missingQuantity,
+    0,
+  );
   const totalExpected = (note.shortageItems ?? []).reduce(
     (sum, line) => sum + line.expectedQuantity,
-    0
+    0,
   );
 
   return (
     <View style={styles.card}>
       <View style={styles.headerRow}>
         <View style={styles.codeRow}>
-          <View style={[styles.typeIcon, isImport ? styles.typeIconImport : styles.typeIconTransfer]}>
+          <View
+            style={[
+              styles.typeIcon,
+              isImport ? styles.typeIconImport : styles.typeIconTransfer,
+            ]}
+          >
             <Ionicons
-              name={isImport ? 'download-outline' : 'swap-horizontal-outline'}
+              name={isImport ? "download-outline" : "swap-horizontal-outline"}
               size={16}
-              color={isImport ? Colors.primary : '#1E40AF'}
+              color={isImport ? Colors.primary : "#1E40AF"}
             />
           </View>
           <View>
             <Text style={styles.code}>{note.code}</Text>
-            <Text style={styles.typeText}>{isImport ? 'Phiếu nhập kho' : 'Phiếu chuyển kho'}</Text>
+            <Text style={styles.typeText}>
+              {isImport ? "Phiếu nhập kho" : "Phiếu chuyển kho"}
+            </Text>
           </View>
         </View>
 
         <View style={[styles.badge, { backgroundColor: status.bg }]}>
-          <Text style={[styles.badgeText, { color: status.text }]}>{status.label}</Text>
+          <Text style={[styles.badgeText, { color: status.text }]}>
+            {status.label}
+          </Text>
         </View>
       </View>
 
@@ -81,7 +98,7 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
         {!!note.handlerName && (
           <Text style={styles.metaMuted}>
             Người chuyển: {note.handlerName}
-            {note.receiverName ? ` · Người nhận: ${note.receiverName}` : ''}
+            {note.receiverName ? ` · Người nhận: ${note.receiverName}` : ""}
           </Text>
         )}
       </View>
@@ -90,10 +107,12 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
         {note.items.map((item) => (
           <View key={item.itemId} style={styles.itemRow}>
             <View style={styles.itemDescription}>
-              <Text style={styles.itemName} numberOfLines={1}>{item.itemName}</Text>
+              <Text style={styles.itemName} numberOfLines={1}>
+                {item.itemName}
+              </Text>
               {!!item.expiryDate && (
                 <Text style={styles.expiryText}>
-                  HSD: {item.expiryDate.split('-').reverse().join('/')}
+                  HSD: {item.expiryDate.split("-").reverse().join("/")}
                 </Text>
               )}
             </View>
@@ -107,7 +126,11 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
       {!!note.note && <Text style={styles.note}>{note.note}</Text>}
 
       {!!onEdit && (
-        <TouchableOpacity style={styles.editBtn} activeOpacity={0.8} onPress={onEdit}>
+        <TouchableOpacity
+          style={styles.editBtn}
+          activeOpacity={0.8}
+          onPress={onEdit}
+        >
           <Ionicons name="create-outline" size={16} color={Colors.primary} />
           <Text style={styles.editText}>Sửa phiếu nhập</Text>
         </TouchableOpacity>
@@ -116,7 +139,11 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
       {shortageLines.length > 0 && (
         <View style={styles.shortageBlock}>
           <View style={styles.shortageHeader}>
-            <Ionicons name="alert-circle-outline" size={14} color={Colors.warningOrange} />
+            <Ionicons
+              name="alert-circle-outline"
+              size={14}
+              color={Colors.warningOrange}
+            />
             <Text style={styles.shortageTitle}>Hàng thiếu đã báo</Text>
             <Text style={styles.shortageTotal}>
               Thiếu {totalMissing}/{totalExpected}
@@ -129,7 +156,8 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
                 {line.itemName}
               </Text>
               <Text style={styles.shortageQty}>
-                Thiếu {line.missingQuantity} · Nhận {line.receivedQuantity}/{line.expectedQuantity}
+                Thiếu {line.missingQuantity} · Nhận {line.receivedQuantity}/
+                {line.expectedQuantity}
               </Text>
             </View>
           ))}
@@ -144,6 +172,13 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
         <>
           <View style={styles.actionsRow}>
             <TouchableOpacity
+              style={[styles.btn, styles.btnCancel]}
+              activeOpacity={0.8}
+              onPress={onCancel}
+            >
+              <Text style={styles.cancelBtnText}>Hủy phiếu</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
               style={[styles.btn, styles.btnWarn]}
               activeOpacity={0.8}
               onPress={onReportShortage}
@@ -155,19 +190,14 @@ export const StockTransferCard: React.FC<StockTransferCardProps> = ({
               activeOpacity={0.85}
               onPress={onReceive}
             >
-              <Text style={styles.btnPrimaryText}>Xác nhận nhận hàng</Text>
+              <Text style={styles.btnPrimaryText}>Xác nhận</Text>
             </TouchableOpacity>
           </View>
-          <TouchableOpacity style={styles.cancelLink} activeOpacity={0.7} onPress={onCancel}>
-            <Text style={styles.cancelLinkText}>Huỷ phiếu</Text>
-          </TouchableOpacity>
         </>
       )}
 
       {isPending && !canRespond && (
-        <Text style={styles.waitingText}>
-          Đang chờ {toBranchName} xác nhận nhận hàng
-        </Text>
+        <Text style={styles.waitingText}>Đang chờ {toBranchName} xác nhận</Text>
       )}
 
       {!isPending && !!note.handledByName && (
@@ -186,39 +216,39 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     borderWidth: 1,
     borderColor: Colors.border,
-    shadowColor: '#000',
+    shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
     shadowRadius: 6,
     elevation: 2,
   },
   headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
   codeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     flex: 1,
   },
   typeIcon: {
     width: 32,
     height: 32,
     borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginRight: 10,
   },
   typeIconImport: {
-    backgroundColor: '#EBF4F0',
+    backgroundColor: "#EBF4F0",
   },
   typeIconTransfer: {
-    backgroundColor: '#DBEAFE',
+    backgroundColor: "#DBEAFE",
   },
   code: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.textPrimary,
   },
   typeText: {
@@ -234,14 +264,14 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   metaBlock: {
     marginTop: 12,
   },
   metaLine: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: "600",
     color: Colors.textPrimary,
   },
   metaMuted: {
@@ -250,14 +280,14 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   timeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 5,
     marginTop: 5,
   },
   timeText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.primary,
   },
   itemsBlock: {
@@ -267,9 +297,9 @@ const styles = StyleSheet.create({
     borderTopColor: Colors.borderLight,
   },
   itemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     paddingVertical: 3,
   },
   itemName: {
@@ -285,48 +315,61 @@ const styles = StyleSheet.create({
   expiryText: {
     marginTop: 2,
     fontSize: 10,
-    fontWeight: '600',
+    fontWeight: "600",
     color: Colors.warningOrange,
   },
   itemQty: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.textSecondary,
   },
   note: {
     fontSize: 12,
     color: Colors.textSecondary,
-    fontStyle: 'italic',
+    fontStyle: "italic",
     marginTop: 8,
   },
   editBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 6,
     minHeight: 42,
     marginTop: 10,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: Colors.primaryBorder,
-    backgroundColor: '#F4FAF6',
+    backgroundColor: "#F4FAF6",
   },
   editText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.primary,
   },
   actionsRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 10,
     marginTop: 12,
   },
   btn: {
     flex: 1,
-    height: 40,
+    minHeight: 44,
     borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+    paddingVertical: 6,
+  },
+  btnCancel: {
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+  },
+  cancelBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: Colors.statusCancelled,
+    textAlign: "center",
   },
   btnWarn: {
     backgroundColor: Colors.warningBg,
@@ -335,27 +378,16 @@ const styles = StyleSheet.create({
   },
   btnWarnText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.warningOrange,
   },
   btnPrimary: {
     backgroundColor: Colors.primary,
-    flex: 1.6,
   },
   btnPrimaryText: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  cancelLink: {
-    alignSelf: 'center',
-    paddingVertical: 8,
-    marginTop: 2,
-  },
-  cancelLinkText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.statusCancelled,
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
   waitingText: {
     fontSize: 11,
@@ -369,34 +401,34 @@ const styles = StyleSheet.create({
   },
   shortageBlock: {
     marginTop: 10,
-    backgroundColor: '#FDF9EC',
+    backgroundColor: "#FDF9EC",
     borderWidth: 1,
-    borderColor: '#F3E6C4',
+    borderColor: "#F3E6C4",
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
   shortageHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
     marginBottom: 6,
   },
   shortageTitle: {
     flex: 1,
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: "800",
     color: Colors.warningOrange,
   },
   shortageTotal: {
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.warningOrange,
   },
   shortageRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 8,
     paddingVertical: 2,
   },
@@ -407,12 +439,12 @@ const styles = StyleSheet.create({
   },
   shortageQty: {
     fontSize: 11,
-    fontWeight: '700',
-    color: '#9A3412',
+    fontWeight: "700",
+    color: "#9A3412",
   },
   shortageNoteText: {
     fontSize: 11,
-    fontStyle: 'italic',
+    fontStyle: "italic",
     color: Colors.textSecondary,
     marginTop: 6,
   },

@@ -89,7 +89,7 @@ export const countStoreRelatedData = async (db, id) => {
   return total;
 };
 
-export const listStores = async (db, auth) => {
+export const listStores = async (db, auth, options = {}) => {
   const isAdmin = isSystemAdmin(auth);
   const assigned = auth.branchIds?.length
     ? auth.branchIds
@@ -97,17 +97,22 @@ export const listStores = async (db, auth) => {
       ? [auth.branchId]
       : [];
 
-  if (!isAdmin && assigned.length === 0) {
+  // ?all=true: danh sách chi nhánh để chọn đích chuyển kho. Chỉ trả tên/địa chỉ/mã
+  // chi nhánh, không có dữ liệu nhạy cảm.
+  if (options.all || isAdmin) {
+    const rows = await db.all('SELECT * FROM branches ORDER BY is_main_branch DESC, name');
+    return { data: rows.map(mapStore), meta: { total: rows.length } };
+  }
+
+  if (assigned.length === 0) {
     throw forbidden('Tài khoản chưa được phân công chi nhánh.');
   }
 
-  const rows = isAdmin
-    ? await db.all('SELECT * FROM branches ORDER BY is_main_branch DESC, name')
-    : await db.all(
-        `SELECT * FROM branches WHERE id IN (${assigned.map(() => '?').join(', ')})
-         ORDER BY is_main_branch DESC, name`,
-        ...assigned
-      );
+  const rows = await db.all(
+    `SELECT * FROM branches WHERE id IN (${assigned.map(() => '?').join(', ')})
+     ORDER BY is_main_branch DESC, name`,
+    ...assigned
+  );
 
   return { data: rows.map(mapStore), meta: { total: rows.length } };
 };
@@ -189,10 +194,13 @@ export const deleteStore = async (db, auth, id) => {
 };
 
 export const registerStoresV1Routes = (router) => {
-  // GET /api/v1/stores
+  // GET /api/v1/stores (?all=true: tất cả chi nhánh cho bộ chọn đích chuyển kho)
   router.get(
     '/api/v1/stores',
-    async ({ db, auth }) => listStores(db, auth),
+    async ({ db, auth, query }) =>
+      listStores(db, auth, {
+        all: query?.all === 'true' || query?.all === '1',
+      }),
     { permission: null }
   );
 

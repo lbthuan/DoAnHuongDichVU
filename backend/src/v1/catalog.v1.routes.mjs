@@ -1,6 +1,6 @@
 /**
  * Catalog Service v1 + Internal Routes phục vụ Web POS và Order Service (BR-OD-02, BR-CT-02, FR-CT-03).
- * Tách riêng hoàn toàn khỏi các route /api/products/* của Mobile App.
+ * Toàn bộ API sản phẩm (Web POS và Mobile) dùng chung /api/v1/products.
  */
 import { readJsonBody } from '../http/respond.mjs';
 import { hasPermission } from '../middleware/auth.mjs';
@@ -15,6 +15,8 @@ import { AppError, badRequest, conflict, forbidden, hasFields, notFound } from '
 import { getProductImage, setPrice } from '../services/inventory.service.mjs';
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
+// Ảnh base64 của Expo có thể tới ~12MB.
+const MAX_PRODUCT_UPDATE_BODY_BYTES = 15 * 1024 * 1024;
 const clampPage = (v) => {
   const n = Math.floor(Number(v));
   return Number.isFinite(n) && n >= 1 ? n : 1;
@@ -240,6 +242,13 @@ export const updateProductV1 = async (db, auth, sku, body = {}) => {
     throw forbidden('Tài khoản không có quyền chỉnh giá bán.');
   }
 
+  const imageBase64 = typeof body?.imageBase64 === 'string' ? body.imageBase64 : '';
+  const imageMimeType = typeof body?.imageMimeType === 'string' ? body.imageMimeType : '';
+  if (imageBase64.length > 12_000_000) throw badRequest('Ảnh sản phẩm quá lớn.');
+  if (imageBase64 && !['image/jpeg', 'image/png', 'image/webp'].includes(imageMimeType)) {
+    throw badRequest('Định dạng ảnh chỉ hỗ trợ JPEG, PNG hoặc WebP.');
+  }
+
   const category = await findOrCreateCategory(db, input.category);
 
   try {
@@ -252,6 +261,7 @@ export const updateProductV1 = async (db, auth, sku, body = {}) => {
       capacityWeight: input.capacityWeight,
       appearanceDescription: input.appearanceDescription,
       minThreshold: input.minThreshold,
+      ...(imageBase64 ? { imageBase64, imageMimeType } : {}),
     });
   } catch (error) {
     if (error?.number === 2601 || error?.number === 2627) {
@@ -268,7 +278,7 @@ export const updateProductV1 = async (db, auth, sku, body = {}) => {
   }
 
   const row = await db.get(`${PRODUCT_V1_SELECT} WHERE sku = ?`, productSku);
-  return { data: mapProductV1(row) };
+  return { data: mapProductV1(row), message: 'Đã cập nhật thông tin sản phẩm.' };
 };
 
 /** Bảng có dữ liệu tham chiếu tới sản phẩm — dùng để chặn xoá cứng. */
@@ -446,7 +456,12 @@ export const registerCatalogV1Routes = (router) => {
   router.patch(
     '/api/v1/products/:sku',
     async ({ db, auth, params, req }) =>
-      updateProductV1(db, auth, params.sku, await readJsonBody(req)),
+      updateProductV1(
+        db,
+        auth,
+        params.sku,
+        await readJsonBody(req, MAX_PRODUCT_UPDATE_BODY_BYTES)
+      ),
     { permission: 'products' }
   );
 
@@ -466,10 +481,12 @@ export const registerCatalogV1Routes = (router) => {
   );
 
   // GET /api/v1/products/barcode/:barcode — Quét mã vạch tại quầy POS (UC-10, BR-CT-02)
+  // Mặc định vẫn 409 PRODUCT_INACTIVE cho POS; ?includeInactive=true để tra cứu/kiểm kho.
   router.get(
     '/api/v1/products/barcode/:barcode',
-    async ({ db, params }) => {
+    async ({ db, params, query }) => {
       const code = asText(params.barcode);
+      const includeInactive = query?.includeInactive === 'true' || query?.includeInactive === '1';
       if (!code) throw badRequest('Vui lòng truyền mã barcode.');
 
       const row = await db.get(
@@ -483,7 +500,7 @@ export const registerCatalogV1Routes = (router) => {
       if (!row) {
         throw notFound(`Không tìm thấy sản phẩm với mã "${code}".`);
       }
-      if ((row.status ?? 'ACTIVE') !== 'ACTIVE') {
+      if ((row.status ?? 'ACTIVE') !== 'ACTIVE' && !includeInactive) {
         throw new AppError(
           409,
           'PRODUCT_INACTIVE',
@@ -516,7 +533,12 @@ export const registerCatalogV1Routes = (router) => {
   router.put(
     '/api/v1/products/:productId',
     async ({ db, auth, params, req }) =>
-      replaceProductV1(db, auth, params.productId, await readJsonBody(req)),
+      replaceProductV1(
+        db,
+        auth,
+        params.productId,
+        await readJsonBody(req, MAX_PRODUCT_UPDATE_BODY_BYTES)
+      ),
     { permission: 'products' }
   );
 

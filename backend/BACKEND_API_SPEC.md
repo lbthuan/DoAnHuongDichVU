@@ -3,6 +3,8 @@
 Tài liệu này mô tả kiến trúc giao tiếp, cấu trúc JSON, quy tắc nghiệp vụ và danh sách API mà Backend (theo kiến trúc **SOA**) cần cung cấp để khớp với ứng dụng di động **Store Manager** (`my-mobile-app`).
 
 > **Trạng thái hiện tại:** app đang chạy bằng mock data (`USE_MOCK = true` khi chưa cấu hình URL). Tài liệu này là hợp đồng để backend triển khai, sau đó chỉ cần điền biến môi trường là app chuyển sang gọi API thật, không phải sửa code màn hình.
+>
+> **Lưu ý (Đợt 3):** tài liệu này mô tả hợp đồng cũ dùng đường dẫn `/api/...`. Toàn bộ API hiện đã thống nhất về `/api/v1/...` (và SOAP `/soap/invoice`) với một envelope `{ data, meta?, stale?, error }`; lớp routing legacy đã gỡ. Danh sách endpoint thật lấy từ `GET /api`.
 
 ---
 
