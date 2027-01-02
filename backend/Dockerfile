@@ -1,5 +1,5 @@
 # Dùng bản Debian slim (tránh lỗi entrypoint alpine trên Docker Desktop này)
-FROM node:20-bookworm-slim
+FROM node:22-bookworm-slim
 
 WORKDIR /app
 
