@@ -4,6 +4,7 @@ import { canAccessBranch, effectiveBranchId } from '../middleware/auth.mjs';
 import { notifyBranchMembers } from '../repositories/notifications.repository.mjs';
 import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import { getOrder, listOrders, markOrderCancelled, restockOrder } from '../repositories/orders.repository.mjs';
+import { isSeparatedSoaDb } from '../v1/crossServiceLookup.mjs';
 
 const PERIODS = new Set(['TODAY', 'THIS_WEEK', 'THIS_MONTH', 'THIS_YEAR']);
 const asText = (value) => (typeof value === 'string' ? value.trim() : '');
@@ -81,8 +82,10 @@ export const detail = async (db, auth, orderId) => {
 };
 
 export const cancel = async (db, auth, orderId, body) => {
-  const result = await withTransaction(async (tx) => {
-    const order = await getOrder(tx, orderId);
+  let result;
+
+  if (isSeparatedSoaDb(db, 'inventory')) {
+    const order = await getOrder(db, orderId);
     if (!order) throw notFound('Không tìm thấy đơn hàng.');
     if (!canAccessBranch(auth, order.branchId)) {
       throw forbidden('Bạn không có quyền huỷ đơn của chi nhánh khác.');
@@ -97,17 +100,45 @@ export const cancel = async (db, auth, orderId, body) => {
     }
 
     if (order.status === 'COMPLETED') {
-      const restored = await restockOrder(tx, order.id, order.branchId);
+      const restored = await restockOrder(db, order.id, order.branchId);
       if (restored.length > 0) console.log(`   ↳ hoàn tồn: ${restored.join(', ')}`);
     }
 
-    await markOrderCancelled(tx, order.id, reason, new Date());
+    await markOrderCancelled(db, order.id, reason, new Date());
 
-    return {
-      data: await getOrder(tx, order.id),
+    result = {
+      data: await getOrder(db, order.id),
       message: `Đã huỷ đơn ${order.code}`,
     };
-  });
+  } else {
+    result = await withTransaction(async (tx) => {
+      const order = await getOrder(tx, orderId);
+      if (!order) throw notFound('Không tìm thấy đơn hàng.');
+      if (!canAccessBranch(auth, order.branchId)) {
+        throw forbidden('Bạn không có quyền huỷ đơn của chi nhánh khác.');
+      }
+      if (order.status === 'CANCELLED') {
+        throw new AppError(409, 'ORDER_ALREADY_CANCELLED', 'Đơn hàng này đã được huỷ trước đó.');
+      }
+
+      const reason = asText(body.cancelReason);
+      if (!reason) {
+        throw badRequest('Vui lòng nhập lý do huỷ đơn.', { cancelReason: 'Bắt buộc' });
+      }
+
+      if (order.status === 'COMPLETED') {
+        const restored = await restockOrder(tx, order.id, order.branchId);
+        if (restored.length > 0) console.log(`   ↳ hoàn tồn: ${restored.join(', ')}`);
+      }
+
+      await markOrderCancelled(tx, order.id, reason, new Date());
+
+      return {
+        data: await getOrder(tx, order.id),
+        message: `Đã huỷ đơn ${order.code}`,
+      };
+    });
+  }
 
   const order = result.data;
   notifyBranchMembers(db, [order.branchId], {

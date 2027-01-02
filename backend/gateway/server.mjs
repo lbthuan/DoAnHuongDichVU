@@ -10,8 +10,10 @@
  */
 import crypto from 'node:crypto';
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { config } from '../src/config.mjs';
-import { corsHeaders, sendJson, sendSuccess } from '../src/http/respond.mjs';
+import { corsHeaders, sendJson, sendSuccess, sendXml, soapFaultXml } from '../src/http/respond.mjs';
 import { verifyToken } from '../src/middleware/auth.mjs';
 import { ENDPOINTS } from '../src/routes/index.mjs';
 
@@ -137,6 +139,24 @@ const probe = (service) => {
   });
 };
 
+export const sendGatewayError = (res, pathname, status, code, message, origin = '') => {
+  const pathText = String(pathname ?? '');
+  if (pathText === '/soap' || pathText.startsWith('/soap/')) {
+    sendXml(
+      res,
+      status,
+      soapFaultXml(message, status < 500 ? 'soapenv:Client' : 'soapenv:Server'),
+      origin
+    );
+    return;
+  }
+  if (pathText === '/api/v1' || pathText.startsWith('/api/v1/')) {
+    sendJson(res, status, { data: null, error: { code, message } }, origin);
+    return;
+  }
+  sendJson(res, status, { success: false, error: { code, message } }, origin);
+};
+
 const proxy = (req, res, target, search) => {
   const port = config.servicePorts[target.service];
   const host = serviceHost(target.service);
@@ -166,7 +186,7 @@ const proxy = (req, res, target, search) => {
   if (
     requestedStore &&
     requestedStore !== 'ALL' &&
-    (!headers['x-store-id'] || payload?.role === 'ADMIN')
+    (!headers['x-store-id'] || payload?.role === 'ADMIN' || payload?.role === 'MANAGER')
   ) {
     headers['x-store-id'] = requestedStore;
   }
@@ -185,16 +205,12 @@ const proxy = (req, res, target, search) => {
       res.destroy();
       return;
     }
-    sendJson(
+    sendGatewayError(
       res,
+      target.path,
       502,
-      {
-        success: false,
-        error: {
-          code: 'SERVICE_UNAVAILABLE',
-          message: `Service ${target.service} chưa chạy hoặc không phản hồi.`,
-        },
-      },
+      'SERVICE_UNAVAILABLE',
+      `Service ${target.service} chưa chạy hoặc không phản hồi.`,
       req.headers.origin ?? ''
     );
   });
@@ -202,7 +218,7 @@ const proxy = (req, res, target, search) => {
   req.pipe(upstream);
 };
 
-const handle = async (req, res) => {
+export const handle = async (req, res) => {
   const origin = req.headers.origin ?? '';
   const method = req.method ?? 'GET';
 
@@ -216,10 +232,12 @@ const handle = async (req, res) => {
   try {
     url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
   } catch {
-    sendJson(
+    sendGatewayError(
       res,
+      req.url ?? '/',
       400,
-      { success: false, error: { code: 'VALIDATION_ERROR', message: 'Đường dẫn không hợp lệ.' } },
+      'VALIDATION_ERROR',
+      'Đường dẫn không hợp lệ.',
       origin
     );
     return;
@@ -279,25 +297,16 @@ const handle = async (req, res) => {
 
   const target = resolveTarget(pathname);
   if (!target) {
-    sendJson(
-      res,
-      404,
-      { success: false, error: { code: 'NOT_FOUND', message: 'Không tìm thấy endpoint.' } },
-      origin
-    );
+    sendGatewayError(res, pathname, 404, 'NOT_FOUND', 'Không tìm thấy endpoint.', origin);
     return;
   }
   if (target.notImplemented) {
-    sendJson(
+    sendGatewayError(
       res,
+      pathname,
       501,
-      {
-        success: false,
-        error: {
-          code: 'NOT_IMPLEMENTED',
-          message: `Endpoint "${pathname}" thuộc đặc tả SOA nhưng chưa được backend mở. Dùng /api/... (xem GET /api).`,
-        },
-      },
+      'NOT_IMPLEMENTED',
+      `Endpoint "${pathname}" thuộc đặc tả SOA nhưng chưa được backend mở. Dùng /api/... (xem GET /api).`,
       origin
     );
     return;
@@ -307,16 +316,12 @@ const handle = async (req, res) => {
   if (retryAfterMs !== null) {
     const retryAfterSec = Math.max(1, Math.ceil(retryAfterMs / 1000));
     res.setHeader('Retry-After', String(retryAfterSec));
-    sendJson(
+    sendGatewayError(
       res,
+      pathname,
       429,
-      {
-        success: false,
-        error: {
-          code: 'RATE_LIMITED',
-          message: 'Quá nhiều yêu cầu. Vui lòng thử lại sau.',
-        },
-      },
+      'RATE_LIMITED',
+      'Quá nhiều yêu cầu. Vui lòng thử lại sau.',
       origin
     );
     return;
@@ -325,42 +330,47 @@ const handle = async (req, res) => {
   proxy(req, res, target, url.search);
 };
 
-const shownHost = config.host === '0.0.0.0' ? 'localhost' : config.host;
-const server = http.createServer(handle);
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-server.on('error', (error) => {
-  if (error.code === 'EADDRINUSE') {
-    console.error(`\n  [gateway] Cổng ${config.gatewayPort} đang bị tiến trình khác giữ.`);
-    console.error('  Tắt tiến trình đó hoặc đổi GATEWAY_PORT trong backend/.env rồi chạy lại.\n');
-  } else {
-    console.error('[gateway] Lỗi server:', error);
+if (isDirectRun) {
+  const shownHost = config.host === '0.0.0.0' ? 'localhost' : config.host;
+  const server = http.createServer(handle);
+
+  server.on('error', (error) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(`\n  [gateway] Cổng ${config.gatewayPort} đang bị tiến trình khác giữ.`);
+      console.error('  Tắt tiến trình đó hoặc đổi GATEWAY_PORT trong backend/.env rồi chạy lại.\n');
+    } else {
+      console.error('[gateway] Lỗi server:', error);
+    }
+    process.exit(1);
+  });
+
+  console.log('');
+  console.log('  Store Manager Backend — API Gateway (SOA)');
+  console.log(`  → CSDL: ${config.databaseLabel}`);
+  console.log('  → Service nội bộ:');
+  for (const [service, port] of Object.entries(config.servicePorts)) {
+    console.log(`     • ${service.padEnd(12)} http://${serviceHost(service)}:${port}`);
   }
-  process.exit(1);
-});
+  console.log('');
+  console.log('  App Expo trỏ vào gateway (.env.local):');
+  console.log(`  EXPO_PUBLIC_API_URL=http://${shownHost}:${config.gatewayPort}`);
+  console.log('');
 
-console.log('');
-console.log('  Store Manager Backend — API Gateway (SOA)');
-console.log(`  → CSDL: ${config.databaseLabel}`);
-console.log('  → Service nội bộ:');
-for (const [service, port] of Object.entries(config.servicePorts)) {
-  console.log(`     • ${service.padEnd(12)} http://${serviceHost(service)}:${port}`);
+  server.listen(config.gatewayPort, config.host, () => {
+    console.log(`  [gateway] http://${shownHost}:${config.gatewayPort}`);
+    console.log(`  [gateway] bind theo HOST=${config.host} · cổng ${config.gatewayPort}`);
+  });
+
+  const shutdown = (signal) => {
+    console.log(`\n  [gateway] Nhận ${signal}, đang dừng...`);
+    const forceExit = setTimeout(() => process.exit(1), 5000);
+    forceExit.unref();
+    server.close(() => process.exit(0));
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
-console.log('');
-console.log('  App Expo trỏ vào gateway (.env.local):');
-console.log(`  EXPO_PUBLIC_API_URL=http://${shownHost}:${config.gatewayPort}`);
-console.log('');
-
-server.listen(config.gatewayPort, config.host, () => {
-  console.log(`  [gateway] http://${shownHost}:${config.gatewayPort}`);
-  console.log(`  [gateway] bind theo HOST=${config.host} · cổng ${config.gatewayPort}`);
-});
-
-const shutdown = (signal) => {
-  console.log(`\n  [gateway] Nhận ${signal}, đang dừng...`);
-  const forceExit = setTimeout(() => process.exit(1), 5000);
-  forceExit.unref();
-  server.close(() => process.exit(0));
-};
-
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));

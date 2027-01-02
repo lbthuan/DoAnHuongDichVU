@@ -10,6 +10,9 @@ import { registerServiceRoutes } from '../../src/routes/index.mjs';
 import { startService } from '../../src/runtime.mjs';
 import { processOrderCompletedEvent } from '../../src/v1/loyalty.v1.service.mjs';
 import { startLoyaltyOrderConsumer } from '../../src/v1/rabbitmq.mjs';
+import { purgeExpiredIdempotencyKeys } from '../../src/v1/idempotency.mjs';
+
+const IDEMPOTENCY_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 
 try {
   const pool = await getPool();
@@ -22,5 +25,16 @@ await startService({
   name: 'loyalty',
   port: config.servicePorts.loyalty,
   registerRoutes: (router) => registerServiceRoutes(router, 'loyalty'),
-  onStart: async (db) => startLoyaltyOrderConsumer((event) => processOrderCompletedEvent(db, event)),
+  onStart: async (db) => {
+    await purgeExpiredIdempotencyKeys(db).catch(() => {});
+    const cleanupTimer = setInterval(() => {
+      purgeExpiredIdempotencyKeys(db).catch(() => {});
+    }, IDEMPOTENCY_CLEANUP_INTERVAL_MS);
+    cleanupTimer.unref?.();
+    const stopConsumer = startLoyaltyOrderConsumer((event) => processOrderCompletedEvent(db, event));
+    return () => {
+      clearInterval(cleanupTimer);
+      stopConsumer?.();
+    };
+  },
 });

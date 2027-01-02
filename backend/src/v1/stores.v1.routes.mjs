@@ -13,6 +13,7 @@ import { canAccessBranch, isSystemAdmin } from '../middleware/auth.mjs';
 import { badRequest, conflict, forbidden, hasFields, notFound } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
 import { callInternalService } from './httpClient.mjs';
+import { isDedicatedOwnerDb } from './crossServiceLookup.mjs';
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
 const asBool = (v) => v === true || v === 1 || v === 'true' || v === '1';
@@ -93,7 +94,7 @@ const assertNameUnique = async (db, name, exceptId = null) => {
 };
 
 export const countStoreRelatedData = async (db, id) => {
-  if (db?.databaseName === 'StoreIdentityDB') {
+  if (isDedicatedOwnerDb(db, 'identity')) {
     const localQueries = [
       'SELECT COUNT(*) AS total FROM staff WHERE branch_id = ?',
       'SELECT COUNT(*) AS total FROM staff_branch_assignments WHERE branch_id = ?',

@@ -33,7 +33,7 @@ const makePoolConfig = (database) => ({
 });
 
 const connectMasterWithRetry = async () => {
-  const maxAttempts = waitReady ? 30 : 1;
+  const maxAttempts = waitReady ? 60 : 1;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       return await new sql.ConnectionPool(makePoolConfig('master')).connect();
@@ -76,7 +76,6 @@ try {
     const pool = await new sql.ConnectionPool(makePoolConfig(dbName)).connect();
 
     try {
-      const hasMarker = await tableExists(pool, spec.markerTable);
       if (reset) {
         for (const table of spec.dropOrder) {
           await pool
@@ -85,10 +84,21 @@ try {
         }
       }
 
-      if (reset || !hasMarker) {
-        console.log(`  [${dbName}] Đang tạo schema (${spec.tables.length} bảng)...`);
-        await pool.request().batch(spec.schemaSql);
+      const existingTablesRes = await pool
+        .request()
+        .query('SELECT name FROM sys.tables');
+      const existingNames = new Set(existingTablesRes.recordset.map((r) => r.name));
+      const missingTables = spec.tables.filter((t) => !existingNames.has(t));
+
+      if (reset || missingTables.length > 0) {
+        console.log(
+          reset
+            ? `  [${dbName}] Đang tạo lại schema (${spec.tables.length} bảng)...`
+            : `  [${dbName}] Thiếu ${missingTables.length} bảng (${missingTables.join(', ')}), đang bù schema...`
+        );
       }
+      // Luôn chạy schemaSql idempotent (IF OBJECT_ID / IF NOT EXISTS) để bù cả bảng lẫn index mới.
+      await pool.request().batch(spec.schemaSql);
 
       if (spec.seedSql.trim()) {
         await pool.request().batch(spec.seedSql);

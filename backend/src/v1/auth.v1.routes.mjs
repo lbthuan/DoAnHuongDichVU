@@ -8,7 +8,7 @@ import { authenticate, signToken, verifyToken } from '../middleware/auth.mjs';
 import { verifyPassword, hashPassword } from '../utils/password.mjs';
 import { AppError, badRequest, unauthorized } from '../utils/errors.mjs';
 import { newId } from '../utils/ids.mjs';
-import { DEFAULT_STAFF_PASSWORD, ROLE_PRESETS, accountRoleOf, roleKeyOf } from '../db/rows.mjs';
+import { DEFAULT_STAFF_PASSWORD, ROLE_PRESETS, accountRoleOf, emptyPermissions, roleKeyOf } from '../db/rows.mjs';
 import {
   findAccountByEmail,
   findAccountByUserId,
@@ -345,7 +345,7 @@ export const registerAuthV1Routes = (router) => {
     '/internal/auth/verify',
     async ({ db, req }) => {
       const auth = await authenticate(db, req);
-      const permissions = {};
+      const permissions = emptyPermissions();
       if (auth.staffId) {
         const rows = await db.all(
           'SELECT permission, enabled FROM staff_permissions WHERE staff_id = ?',

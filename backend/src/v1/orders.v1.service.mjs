@@ -29,6 +29,14 @@ const clampSize = (v, fallback = 20) => Math.min(Math.max(asInt(v, fallback), 1)
 const PAYMENT_METHODS = new Set(['CASH', 'CARD', 'TRANSFER', 'QR']);
 const MAX_RANGE_MS = 31 * 24 * 60 * 60 * 1000;
 
+/** Sinh khoá Idempotency con không bao giờ bị cắt cụt mất entropy khi key gốc dài 64 ký tự. */
+export const deriveChildIdempotencyKey = (prefix, key) => {
+  const candidate = `${prefix}:${key}`;
+  if (candidate.length <= 64) return candidate;
+  const digest = crypto.createHash('sha256').update(String(key)).digest('hex').slice(0, 48);
+  return `${prefix}:${digest}`;
+};
+
 const buildOrderCode = () => {
   const now = new Date();
   const y = now.getFullYear();
@@ -102,16 +110,15 @@ const resolvePricedItems = async (cartItems, traceId) => {
   });
 };
 
-const resolveCashierAndStore = (req, auth, queryStoreId = '') => {
+const resolveCashierAndStore = (req, auth, queryStoreId = '', bodyStoreId = '') => {
   const cashierId = asText(req.headers['x-user-id']) || auth.id;
-  const headerStoreId = asText(req.headers['x-store-id']);
-  let storeId = headerStoreId || auth.branchId || asText(queryStoreId);
+  const explicitStoreId =
+    asText(queryStoreId) || asText(bodyStoreId) || asText(req.headers['x-store-id']);
+  const storeId =
+    explicitStoreId || asText(auth.branchId) || asText(auth.branchIds?.[0]);
 
-  if (!isSystemAdmin(auth)) {
-    storeId = auth.branchId || headerStoreId;
-    if (storeId && !canAccessBranch(auth, storeId)) {
-      throw forbidden('Bạn không có quyền thao tác đơn hàng ở chi nhánh khác.');
-    }
+  if (!isSystemAdmin(auth) && storeId && !canAccessBranch(auth, storeId)) {
+    throw forbidden('Bạn không có quyền thao tác đơn hàng ở chi nhánh khác.');
   }
 
   if (!cashierId || !storeId) {
@@ -220,7 +227,7 @@ export const previewOrder = async (req, body) => {
 export const createOrder = async (db, req, auth, idempotencyKey, body, query = {}) => {
   const traceId =
     asText(req.headers['x-trace-id']) || `trc_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
-  const { cashierId, storeId } = resolveCashierAndStore(req, auth, query.storeId);
+  const { cashierId, storeId } = resolveCashierAndStore(req, auth, query.storeId, body?.storeId);
 
   return executeIdempotent(
     db,
@@ -326,7 +333,7 @@ export const createOrder = async (db, req, auth, idempotencyKey, body, query = {
           },
           caller: 'order-service',
           traceId,
-          idempotencyKey: `deduct:${idempotencyKey}`.slice(0, 64),
+          idempotencyKey: deriveChildIdempotencyKey('deduct', idempotencyKey),
         });
       } catch (err) {
         // UC-10 5a: Tồn kho không đủ hoặc lỗi trừ kho -> hủy đơn PENDING ngay
@@ -364,7 +371,7 @@ export const createOrder = async (db, req, auth, idempotencyKey, body, query = {
             },
             caller: 'order-service-compensate',
             traceId,
-            idempotencyKey: `comp:${idempotencyKey}`.slice(0, 64),
+            idempotencyKey: deriveChildIdempotencyKey('comp', idempotencyKey),
           }).catch(() => {});
           await db.run(
             `UPDATE orders SET status = N'CANCELLED', cancel_reason = ?, cancelled_at = ? WHERE id = ?`,
@@ -463,17 +470,31 @@ export const listOrdersV1 = async (db, req, auth, query) => {
   const toDateRaw = asText(query.toDate);
   let fromDate = null;
   let toDate = null;
+  let toDateIsExclusive = false;
+
   if (fromDateRaw) {
-    fromDate = new Date(fromDateRaw);
-    if (Number.isNaN(fromDate.getTime())) throw badRequest('fromDate không hợp lệ.');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fromDateRaw)) {
+      fromDate = parseSummaryBound(fromDateRaw, 'fromDate', { isEndOfDayIfDateOnly: false });
+    } else {
+      fromDate = new Date(fromDateRaw);
+      if (Number.isNaN(fromDate.getTime())) throw badRequest('fromDate không hợp lệ.');
+    }
   }
   if (toDateRaw) {
-    toDate = new Date(toDateRaw.length === 10 ? `${toDateRaw}T23:59:59.999Z` : toDateRaw);
-    if (Number.isNaN(toDate.getTime())) throw badRequest('toDate không hợp lệ.');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(toDateRaw)) {
+      // Dùng mốc nửa mở đầu ngày kế tiếp theo giờ VN để tránh mất đơn 00:00–06:59 VN và lỗi làm tròn .999Z của mssql.
+      toDate = parseSummaryBound(toDateRaw, 'toDate', { isEndOfDayIfDateOnly: true });
+      toDateIsExclusive = true;
+    } else {
+      toDate = new Date(toDateRaw);
+      if (Number.isNaN(toDate.getTime())) throw badRequest('toDate không hợp lệ.');
+    }
   }
   if (fromDate && toDate) {
-    if (toDate < fromDate) throw badRequest('toDate phải lớn hơn hoặc bằng fromDate.');
-    if (toDate.getTime() - fromDate.getTime() > MAX_RANGE_MS + 86_400_000) {
+    if (toDateIsExclusive ? toDate <= fromDate : toDate < fromDate) {
+      throw badRequest('toDate phải lớn hơn hoặc bằng fromDate.');
+    }
+    if (toDate.getTime() - fromDate.getTime() > MAX_RANGE_MS) {
       throw badRequest('Khoảng thời gian tra cứu đơn hàng không được vượt quá 31 ngày.');
     }
   }
@@ -482,7 +503,7 @@ export const listOrdersV1 = async (db, req, auth, query) => {
     params.push(fromDate);
   }
   if (toDate) {
-    where.push('created_at <= ?');
+    where.push(toDateIsExclusive ? 'created_at < ?' : 'created_at <= ?');
     params.push(toDate);
   }
 
@@ -572,7 +593,7 @@ export const cancelOrderV1 = async (db, req, auth, orderId, idempotencyKey, body
             },
             caller: 'order-service',
             traceId,
-            idempotencyKey: `restock:${order.orderId}`.slice(0, 64),
+            idempotencyKey: deriveChildIdempotencyKey('restock', order.orderId),
           });
         }
       }

@@ -24,12 +24,21 @@ export const generateTemporaryPassword = (length = TEMP_PASSWORD_LENGTH) => {
   return password;
 };
 
+const HEX_EVEN_PATTERN = /^(?:[0-9a-f]{2})+$/i;
+
 const verifyScrypt = (stored, password) => {
   const [scheme, saltHex, hashHex] = String(stored).split('$');
-  if (scheme !== 'scrypt' || !saltHex || !hashHex) return false;
-  const expected = Buffer.from(hashHex, 'hex');
-  const actual = crypto.scryptSync(String(password), Buffer.from(saltHex, 'hex'), expected.length);
-  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+  if (scheme !== 'scrypt' || !HEX_EVEN_PATTERN.test(saltHex || '') || !HEX_EVEN_PATTERN.test(hashHex || '')) {
+    return false;
+  }
+  try {
+    const expected = Buffer.from(hashHex, 'hex');
+    if (expected.length === 0) return false;
+    const actual = crypto.scryptSync(String(password), Buffer.from(saltHex, 'hex'), expected.length);
+    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+  } catch {
+    return false;
+  }
 };
 
 export const verifyPassword = (stored, password) => {

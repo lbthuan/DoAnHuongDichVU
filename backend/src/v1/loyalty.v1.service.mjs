@@ -727,12 +727,14 @@ export const validateVoucherInternal = async (db, body) => {
 };
 
 /** INTERNAL: Đánh dấu voucher/khuyến mãi đã dùng sau khi đơn hàng thanh toán thành công. */
-export const markVoucherUsedInternal = async (db, body) => {
+export const markVoucherUsedInternal = async (db, body, options = {}) => {
   const code = asText(body.voucherCode).toUpperCase();
   const orderId = asText(body.orderId);
   if (!code) return { data: { used: false } };
 
-  return withTransaction(async (tx) => {
+  const runTx = options.runTx ?? withTransaction;
+  return runTx(async (tx) => {
+    const now = new Date();
     const personal = await tx.get('SELECT * FROM loyalty_vouchers WHERE UPPER(code) = ?', code);
     if (personal) {
       if (personal.status === 'USED' && personal.used_order_id === orderId) {
@@ -741,26 +743,47 @@ export const markVoucherUsedInternal = async (db, body) => {
       if (personal.status !== 'AVAILABLE') {
         throw new AppError(409, 'VOUCHER_UNAVAILABLE', `Voucher "${code}" không còn khả dụng.`);
       }
-      await tx.run(
+      const res = await tx.run(
         `UPDATE loyalty_vouchers
          SET status = N'USED', used_order_id = ?, used_at = ?
          WHERE id = ? AND status = N'AVAILABLE'`,
         orderId || null,
-        new Date(),
+        now,
         personal.id
       );
+      if (res.changes === 0) {
+        throw new AppError(
+          409,
+          'VOUCHER_UNAVAILABLE',
+          `Voucher "${code}" vừa được sử dụng ở giao dịch khác.`
+        );
+      }
       return { data: { used: true, code: personal.code, source: 'PERSONAL_VOUCHER' } };
     }
 
     const promo = await tx.get('SELECT * FROM loyalty_promotions WHERE UPPER(code) = ?', code);
     if (promo) {
-      await tx.run(
+      if (
+        promo.status !== 'ACTIVE' ||
+        now < new Date(promo.start_date) ||
+        now > new Date(promo.end_date)
+      ) {
+        throw new AppError(409, 'VOUCHER_UNAVAILABLE', `Mã khuyến mãi "${code}" không còn khả dụng.`);
+      }
+      const res = await tx.run(
         `UPDATE loyalty_promotions
          SET used_count = used_count + 1, updated_at = ?
-         WHERE id = ? AND (usage_limit IS NULL OR used_count < usage_limit)`,
-        new Date(),
+         WHERE id = ? AND status = N'ACTIVE' AND (usage_limit IS NULL OR used_count < usage_limit)`,
+        now,
         promo.id
       );
+      if (res.changes === 0) {
+        throw new AppError(
+          409,
+          'VOUCHER_UNAVAILABLE',
+          `Mã khuyến mãi "${code}" đã hết lượt sử dụng.`
+        );
+      }
       return { data: { used: true, code: promo.code, source: 'PROMOTION' } };
     }
 

@@ -24,6 +24,28 @@ let pubConnection = null;
 let pubChannel = null;
 let pubConnecting = null;
 let lastBrokerWarnAt = 0;
+let amqpConnector = (url, options) => amqplib.connect(url, options);
+
+/** Cho phép unit test giả lập kết nối AMQP để kiểm chứng lỗi channel/reconnect. */
+export const setAmqpConnector = (fn) => {
+  amqpConnector = fn ?? ((url, options) => amqplib.connect(url, options));
+};
+
+/** Reset trạng thái publisher channel (dùng trong unit test hoặc khi cần kết nối lại). */
+export const resetRabbitmqPublisherState = () => {
+  pubChannel = null;
+  pubConnection = null;
+  pubConnecting = null;
+};
+
+/** Tính timeout dự phòng cho fallback gọi Integration (bao gồm toàn bộ lượt gọi + backoff). */
+export const computeIntegrationFallbackTimeoutMs = (cfg = config) => {
+  const maxRetries = Number(cfg.invoiceMaxRetries ?? 3);
+  const soapTimeoutMs = Number(cfg.invoiceSoapTimeoutMs ?? 5000);
+  const baseDelayMs = Number(cfg.invoiceRetryBaseDelayMs ?? 1000);
+  const totalDelayMs = maxRetries > 0 ? baseDelayMs * (2 ** maxRetries - 1) : 0;
+  return Math.max(20_000, (maxRetries + 1) * soapTimeoutMs + totalDelayMs + 2_000);
+};
 
 const warnBrokerOnce = (tag, message) => {
   const now = Date.now();
@@ -39,7 +61,7 @@ const ensurePublisherChannel = async () => {
 
   pubConnecting = (async () => {
     try {
-      const conn = await amqplib.connect(config.rabbitmqUrl, { timeout: 2500 });
+      const conn = await amqpConnector(config.rabbitmqUrl, { timeout: 2500 });
       conn.on('error', () => {
         pubChannel = null;
         pubConnection = null;
@@ -49,6 +71,13 @@ const ensurePublisherChannel = async () => {
         pubConnection = null;
       });
       const ch = await conn.createChannel();
+      ch.on('error', (err) => {
+        warnBrokerOnce('publisher-channel', `Lỗi AMQP publisher channel: ${err?.message ?? err}`);
+        if (pubChannel === ch) pubChannel = null;
+      });
+      ch.on('close', () => {
+        if (pubChannel === ch) pubChannel = null;
+      });
       await ch.assertExchange(EXCHANGE_NAME, 'topic', { durable: true });
       await ch.assertQueue(LOYALTY_ORDER_QUEUE, { durable: true });
       await ch.bindQueue(LOYALTY_ORDER_QUEUE, EXCHANGE_NAME, ORDER_COMPLETED_ROUTING_KEY);
@@ -121,6 +150,7 @@ export const publishOrderCompletedEvent = async (eventPayload) => {
       caller: 'order-event-fallback',
       traceId: eventPayload.traceId,
       idempotencyKey: eventPayload.idempotencyKey || eventPayload.eventId,
+      timeoutMs: computeIntegrationFallbackTimeoutMs(),
     }).catch((err) => {
       console.error(
         `[rabbitmq:fallback] Chưa gửi được order.completed sang Integration (${eventPayload.orderId}): ${err.message}`
@@ -153,7 +183,7 @@ const startOrderQueueConsumer = ({ tag, queueName, onOrderCompleted }) => {
   const connectConsumer = async () => {
     if (stopped) return;
     try {
-      const conn = await amqplib.connect(config.rabbitmqUrl, { timeout: 2500 });
+      const conn = await amqpConnector(config.rabbitmqUrl, { timeout: 2500 });
       if (stopped) {
         await conn.close().catch(() => {});
         return;
@@ -168,6 +198,13 @@ const startOrderQueueConsumer = ({ tag, queueName, onOrderCompleted }) => {
 
       const ch = await conn.createChannel();
       activeChannel = ch;
+      ch.on('error', (err) => {
+        warnBrokerOnce(`${tag}-channel`, `Lỗi AMQP consumer channel: ${err?.message ?? err}`);
+        if (activeChannel === ch) activeChannel = null;
+      });
+      ch.on('close', () => {
+        if (activeChannel === ch) activeChannel = null;
+      });
       await ch.assertExchange(EXCHANGE_NAME, 'topic', { durable: true });
       await ch.assertQueue(queueName, { durable: true });
       await ch.bindQueue(queueName, EXCHANGE_NAME, ORDER_COMPLETED_ROUTING_KEY);

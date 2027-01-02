@@ -13,6 +13,9 @@ import { registerServiceRoutes } from '../../src/routes/index.mjs';
 import { startService } from '../../src/runtime.mjs';
 import { processIntegrationOrderCompleted } from '../../src/v1/integration.v1.routes.mjs';
 import { startIntegrationOrderConsumer } from '../../src/v1/rabbitmq.mjs';
+import { purgeExpiredIdempotencyKeys } from '../../src/v1/idempotency.mjs';
+
+const IDEMPOTENCY_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 
 try {
   const pool = await getPool();
@@ -25,6 +28,18 @@ await startService({
   name: 'integration',
   port: config.servicePorts.integration,
   registerRoutes: (router) => registerServiceRoutes(router, 'integration'),
-  onStart: async (db) =>
-    startIntegrationOrderConsumer((event) => processIntegrationOrderCompleted(db, event)),
+  onStart: async (db) => {
+    await purgeExpiredIdempotencyKeys(db).catch(() => {});
+    const cleanupTimer = setInterval(() => {
+      purgeExpiredIdempotencyKeys(db).catch(() => {});
+    }, IDEMPOTENCY_CLEANUP_INTERVAL_MS);
+    cleanupTimer.unref?.();
+    const stopConsumer = startIntegrationOrderConsumer((event) =>
+      processIntegrationOrderCompleted(db, event)
+    );
+    return () => {
+      clearInterval(cleanupTimer);
+      stopConsumer?.();
+    };
+  },
 });

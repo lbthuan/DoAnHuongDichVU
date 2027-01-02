@@ -4,6 +4,7 @@
  * hoặc PENDING → REJECTED (từ chối kèm lý do, không trừ kho).
  * Chỉ phiếu đúng trạng thái mới xử lý được; xử lý lại → 409.
  */
+import crypto from 'node:crypto';
 import { withTransaction } from '../db/connection.mjs';
 import {
   assertCanWrite,
@@ -42,6 +43,14 @@ const asText = (value) => (typeof value === 'string' ? value.trim() : '');
 const asInt = (value) => {
   const number = Number(value);
   return Number.isFinite(number) ? Math.floor(number) : Number.NaN;
+};
+
+const dispatchTransferNotification = async (db, branchIds, notification) => {
+  try {
+    await notifyBranchMembers(db, branchIds, notification);
+  } catch (error) {
+    console.warn(`[transfers] Không gửi được thông báo (${notification.eventKey}):`, error.message);
+  }
 };
 
 export const list = async (db, auth, query) => {
@@ -146,7 +155,7 @@ export const create = async (db, auth, body) => {
     items.push({ itemId: row.id, itemName: row.name, quantity, unit: row.unit });
   }
 
-  return withTransaction(async (tx) => {
+  const result = await withTransaction(async (tx) => {
     const note = await insertTransfer(tx, {
       id: newId('t'),
       code,
@@ -165,19 +174,21 @@ export const create = async (db, auth, body) => {
       shortageItems: [],
     });
 
-    await notifyBranchMembers(tx, [fromBranchId, toBranchId], {
-      type: 'STOCK_TRANSFER',
-      title: 'Phiếu chuyển kho mới',
-      message: `Phiếu ${code} được chuyển từ ${fromBranch.name} đến ${toBranch.name}, đang chờ nhận.`,
-      targetPath: '/(tabs)/inventory?tab=transfers',
-      entityType: 'STOCK_TRANSFER',
-      entityId: note.id,
-      eventKey: 'CREATED',
-    });
-
     console.log(`   ↳ tạo phiếu ${code}: ${fromBranchId} → ${toBranchId} (PENDING)`);
     return { data: note, message: `Đã tạo phiếu chuyển ${code}` };
   });
+
+  await dispatchTransferNotification(db, [fromBranchId, toBranchId], {
+    type: 'STOCK_TRANSFER',
+    title: 'Phiếu chuyển kho mới',
+    message: `Phiếu ${code} được chuyển từ ${fromBranch.name} đến ${toBranch.name}, đang chờ nhận.`,
+    targetPath: '/(tabs)/inventory?tab=transfers',
+    entityType: 'STOCK_TRANSFER',
+    entityId: result.data.id,
+    eventKey: 'CREATED',
+  });
+
+  return result;
 };
 
 /** Tìm thông tin sản phẩm của một dòng phiếu, chịu được id dòng đã đổi. */
@@ -318,7 +329,7 @@ const addDestinationStock = async (tx, note) => {
 /** M12: duyệt phiếu PENDING → APPROVED (chi nhánh gửi hoặc Admin). */
 export const approve = async (db, auth, transferId, options = {}) => {
   const runTx = options.runTx ?? withTransaction;
-  return runTx(async (tx) => {
+  const result = await runTx(async (tx) => {
     const note = await getTransfer(tx, transferId);
     if (!note) throw notFound('Không tìm thấy phiếu kho.');
     ensureTransferType(note);
@@ -329,15 +340,6 @@ export const approve = async (db, auth, transferId, options = {}) => {
 
     const moves = await deductSourceStock(tx, note);
     await updateTransfer(tx, note.id, { status: 'APPROVED', handledByName: auth.name });
-    await notifyBranchMembers(tx, [note.fromBranchId, note.toBranchId], {
-      type: 'STOCK_TRANSFER',
-      title: 'Phiếu chuyển kho đã được duyệt',
-      message: `Phiếu ${note.code} đã được duyệt và trừ kho tại ${note.fromBranchName ?? note.fromBranchId}, chờ ${note.toBranchName ?? note.toBranchId} nhận hàng.`,
-      targetPath: '/(tabs)/inventory?tab=transfers',
-      entityType: 'STOCK_TRANSFER',
-      entityId: note.id,
-      eventKey: 'APPROVED',
-    });
 
     console.log(`   ↳ duyệt ${note.code}: ${moves.join(', ')}`);
     return {
@@ -345,12 +347,25 @@ export const approve = async (db, auth, transferId, options = {}) => {
       message: 'Đã duyệt phiếu chuyển kho và trừ kho chi nhánh gửi',
     };
   });
+
+  const note = result.data;
+  await dispatchTransferNotification(db, [note.fromBranchId, note.toBranchId], {
+    type: 'STOCK_TRANSFER',
+    title: 'Phiếu chuyển kho đã được duyệt',
+    message: `Phiếu ${note.code} đã được duyệt và trừ kho tại ${note.fromBranchName ?? note.fromBranchId}, chờ ${note.toBranchName ?? note.toBranchId} nhận hàng.`,
+    targetPath: '/(tabs)/inventory?tab=transfers',
+    entityType: 'STOCK_TRANSFER',
+    entityId: note.id,
+    eventKey: 'APPROVED',
+  });
+
+  return result;
 };
 
 /** M12: từ chối phiếu PENDING → REJECTED kèm lý do, không trừ kho. */
 export const reject = async (db, auth, transferId, body = {}, options = {}) => {
   const runTx = options.runTx ?? withTransaction;
-  return runTx(async (tx) => {
+  const result = await runTx(async (tx) => {
     const note = await getTransfer(tx, transferId);
     if (!note) throw notFound('Không tìm thấy phiếu kho.');
     ensureTransferType(note);
@@ -369,15 +384,6 @@ export const reject = async (db, auth, transferId, body = {}, options = {}) => {
       handledByName: auth.name,
       rejectReason: reason,
     });
-    await notifyBranchMembers(tx, [note.fromBranchId, note.toBranchId], {
-      type: 'STOCK_TRANSFER',
-      title: 'Phiếu chuyển kho bị từ chối',
-      message: `Phiếu ${note.code} đã bị từ chối. Lý do: ${reason}`,
-      targetPath: '/(tabs)/inventory?tab=transfers',
-      entityType: 'STOCK_TRANSFER',
-      entityId: note.id,
-      eventKey: 'REJECTED',
-    });
 
     console.log(`   ↳ từ chối ${note.code}: ${reason}`);
     return {
@@ -385,12 +391,25 @@ export const reject = async (db, auth, transferId, body = {}, options = {}) => {
       message: 'Đã từ chối phiếu chuyển kho',
     };
   });
+
+  const note = result.data;
+  await dispatchTransferNotification(db, [note.fromBranchId, note.toBranchId], {
+    type: 'STOCK_TRANSFER',
+    title: 'Phiếu chuyển kho bị từ chối',
+    message: `Phiếu ${note.code} đã bị từ chối. Lý do: ${note.rejectReason}`,
+    targetPath: '/(tabs)/inventory?tab=transfers',
+    entityType: 'STOCK_TRANSFER',
+    entityId: note.id,
+    eventKey: 'REJECTED',
+  });
+
+  return result;
 };
 
 /** M12: nhận hàng — chỉ nhận phiếu đã duyệt (APPROVED), cộng kho chi nhánh nhận. */
 export const receive = async (db, auth, transferId, options = {}) => {
   const runTx = options.runTx ?? withTransaction;
-  return runTx(async (tx) => {
+  const result = await runTx(async (tx) => {
     const note = await getTransfer(tx, transferId);
     if (!note) throw notFound('Không tìm thấy phiếu kho.');
     if (note.status === 'PENDING') {
@@ -409,15 +428,6 @@ export const receive = async (db, auth, transferId, options = {}) => {
 
     const moves = await addDestinationStock(tx, note);
     await updateTransfer(tx, note.id, { status: 'RECEIVED', handledByName: auth.name });
-    await notifyBranchMembers(tx, [note.fromBranchId, note.toBranchId], {
-      type: 'STOCK_TRANSFER',
-      title: 'Phiếu chuyển kho đã nhận',
-      message: `Phiếu ${note.code} đã được xác nhận nhận hàng tại ${note.toBranchName ?? note.toBranchId}.`,
-      targetPath: '/(tabs)/inventory?tab=transfers',
-      entityType: 'STOCK_TRANSFER',
-      entityId: note.id,
-      eventKey: 'RECEIVED',
-    });
 
     console.log(`   ↳ nhận ${note.code}: ${moves.join(', ')}`);
     return {
@@ -425,6 +435,19 @@ export const receive = async (db, auth, transferId, options = {}) => {
       message: 'Đã xác nhận nhận hàng và cập nhật tồn kho',
     };
   });
+
+  const note = result.data;
+  await dispatchTransferNotification(db, [note.fromBranchId, note.toBranchId], {
+    type: 'STOCK_TRANSFER',
+    title: 'Phiếu chuyển kho đã nhận',
+    message: `Phiếu ${note.code} đã được xác nhận nhận hàng tại ${note.toBranchName ?? note.toBranchId}.`,
+    targetPath: '/(tabs)/inventory?tab=transfers',
+    entityType: 'STOCK_TRANSFER',
+    entityId: note.id,
+    eventKey: 'RECEIVED',
+  });
+
+  return result;
 };
 
 /**
@@ -469,8 +492,8 @@ const normalizeShortage = (note, input) => {
   return lines;
 };
 
-export const reportShortage = async (db, auth, transferId, body) =>
-  withTransaction(async (tx) => {
+export const reportShortage = async (db, auth, transferId, body) => {
+  const result = await withTransaction(async (tx) => {
     const note = await getTransfer(tx, transferId);
     ensurePending(note);
     if (!canAccessBranch(auth, note.toBranchId)) {
@@ -488,19 +511,24 @@ export const reportShortage = async (db, auth, transferId, body) =>
       shortageNote: asText(body.shortageNote).slice(0, 500) || null,
       shortageReportedAt: new Date(),
     });
-    await notifyBranchMembers(tx, [note.fromBranchId, note.toBranchId], {
-      type: 'STOCK_TRANSFER',
-      title: 'Phiếu chuyển kho báo thiếu',
-      message: `Phiếu ${note.code} báo thiếu khi nhận tại ${note.toBranchName ?? note.toBranchId}.`,
-      targetPath: '/(tabs)/inventory?tab=transfers',
-      entityType: 'STOCK_TRANSFER',
-      entityId: note.id,
-      eventKey: 'SHORTAGE',
-    });
 
     console.log(`   ↳ báo thiếu ${note.code}: ${moves.join(', ')}`);
     return { data: await getTransfer(tx, note.id), message: 'Đã gửi báo thiếu hàng tới chi nhánh gửi' };
   });
+
+  const note = result.data;
+  await dispatchTransferNotification(db, [note.fromBranchId, note.toBranchId], {
+    type: 'STOCK_TRANSFER',
+    title: 'Phiếu chuyển kho báo thiếu',
+    message: `Phiếu ${note.code} báo thiếu khi nhận tại ${note.toBranchName ?? note.toBranchId}.`,
+    targetPath: '/(tabs)/inventory?tab=transfers',
+    entityType: 'STOCK_TRANSFER',
+    entityId: note.id,
+    eventKey: 'SHORTAGE',
+  });
+
+  return result;
+};
 
 const parseExpiryDate = (value) => {
   const raw = asText(value);
@@ -519,8 +547,10 @@ const parseExpiryDate = (value) => {
   return date;
 };
 
-const makeImportCode = () => `PN-${Date.now()}`;
-const makeTransferCode = () => `CK-${Date.now()}`;
+export const makeImportCode = () =>
+  `PN-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+export const makeTransferCode = () =>
+  `CK-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
 /** V1: tạo phiếu chuyển kho (PENDING) với payload đơn giản. */
 export const createTransferV1 = async (db, auth, body = {}) => {
@@ -708,8 +738,8 @@ export const confirmImportV1 = async (db, auth, importId, options = {}) => {
   });
 };
 
-export const cancel = async (db, auth, transferId) =>
-  withTransaction(async (tx) => {
+export const cancel = async (db, auth, transferId) => {
+  const result = await withTransaction(async (tx) => {
     const note = await getTransfer(tx, transferId);
     ensurePending(note);
     if (!canAccessBranch(auth, note.fromBranchId) && !canAccessBranch(auth, note.toBranchId)) {
@@ -717,14 +747,19 @@ export const cancel = async (db, auth, transferId) =>
     }
 
     await updateTransfer(tx, note.id, { status: 'CANCELLED', handledByName: auth.name });
-    await notifyBranchMembers(tx, [note.fromBranchId, note.toBranchId], {
-      type: 'STOCK_TRANSFER',
-      title: 'Phiếu chuyển kho đã huỷ',
-      message: `Phiếu ${note.code} đã bị huỷ.`,
-      targetPath: '/(tabs)/inventory?tab=transfers',
-      entityType: 'STOCK_TRANSFER',
-      entityId: note.id,
-      eventKey: 'CANCELLED',
-    });
     return { data: await getTransfer(tx, note.id), message: 'Đã huỷ phiếu kho' };
   });
+
+  const note = result.data;
+  await dispatchTransferNotification(db, [note.fromBranchId, note.toBranchId], {
+    type: 'STOCK_TRANSFER',
+    title: 'Phiếu chuyển kho đã huỷ',
+    message: `Phiếu ${note.code} đã bị huỷ.`,
+    targetPath: '/(tabs)/inventory?tab=transfers',
+    entityType: 'STOCK_TRANSFER',
+    entityId: note.id,
+    eventKey: 'CANCELLED',
+  });
+
+  return result;
+};

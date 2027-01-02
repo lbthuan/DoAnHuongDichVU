@@ -16,6 +16,7 @@ import { AppError } from '../utils/errors.mjs';
 
 export const REPORT_CACHE_TTL_MS = config.reportCacheTtlMs;
 export const REPORT_TIMEOUT_MS = 2000;
+export const REDIS_OP_TIMEOUT_MS = 400;
 const REDIS_PREFIX = 'report:v1:';
 const MAX_CACHE_ENTRIES = 500;
 const REDIS_CONNECT_COOLDOWN_MS = 15_000;
@@ -112,11 +113,33 @@ const getActiveRedisClient = async () => {
   return connectingPromise;
 };
 
-const readEntry = async (key) => {
-  const redisClient = await getActiveRedisClient();
-  if (redisClient) {
-    try {
-      const raw = await redisClient.get(`${REDIS_PREFIX}${key}`);
+const withRedisOpTimeout = (promise, timeoutMs = REDIS_OP_TIMEOUT_MS) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Redis quá thời gian phản hồi (${timeoutMs}ms).`)),
+      timeoutMs
+    );
+    if (typeof timer.unref === 'function') timer.unref();
+    Promise.resolve(promise).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+
+const readEntry = async (key, redisOpTimeoutMs = REDIS_OP_TIMEOUT_MS) => {
+  try {
+    const redisClient = await withRedisOpTimeout(getActiveRedisClient(), redisOpTimeoutMs);
+    if (redisClient) {
+      const raw = await withRedisOpTimeout(
+        redisClient.get(`${REDIS_PREFIX}${key}`),
+        redisOpTimeoutMs
+      );
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object' && 'value' in parsed && 'expiresAt' in parsed) {
@@ -124,21 +147,24 @@ const readEntry = async (key) => {
           return parsed;
         }
       }
-    } catch (err) {
-      warnRedisOnce(`Lỗi đọc Redis (${key}): ${err.message} — fallback In-Memory.`);
     }
+  } catch (err) {
+    warnRedisOnce(`Lỗi đọc Redis (${key}): ${err.message} — fallback In-Memory.`);
   }
   return memoryCache.get(key) ?? null;
 };
 
-const writeEntry = async (key, entry, staleTtlSec) => {
+const writeEntry = async (key, entry, staleTtlSec, redisOpTimeoutMs = REDIS_OP_TIMEOUT_MS) => {
   storeMemory(key, entry);
-  const redisClient = await getActiveRedisClient();
-  if (!redisClient) return;
   try {
-    await redisClient.set(`${REDIS_PREFIX}${key}`, JSON.stringify(entry), {
-      EX: staleTtlSec,
-    });
+    const redisClient = await withRedisOpTimeout(getActiveRedisClient(), redisOpTimeoutMs);
+    if (!redisClient) return;
+    await withRedisOpTimeout(
+      redisClient.set(`${REDIS_PREFIX}${key}`, JSON.stringify(entry), {
+        EX: staleTtlSec,
+      }),
+      redisOpTimeoutMs
+    );
   } catch (err) {
     warnRedisOnce(`Lỗi ghi Redis (${key}): ${err.message} — tiếp tục dùng In-Memory.`);
   }
@@ -227,18 +253,19 @@ export const withReportCache = async (
     ttlMs = config.reportCacheTtlMs,
     timeoutMs = REPORT_TIMEOUT_MS,
     staleTtlSec = config.reportCacheStaleTtlSec,
+    redisOpTimeoutMs = REDIS_OP_TIMEOUT_MS,
     now = () => Date.now(),
   } = {}
 ) => {
   const nowMs = now();
-  const entry = await readEntry(key);
+  const entry = await readEntry(key, redisOpTimeoutMs);
   if (entry && entry.expiresAt > nowMs) {
     return { value: entry.value, stale: false };
   }
 
   try {
     const value = await withTimeout(compute(), timeoutMs);
-    await writeEntry(key, { value, expiresAt: now() + ttlMs }, staleTtlSec);
+    await writeEntry(key, { value, expiresAt: now() + ttlMs }, staleTtlSec, redisOpTimeoutMs);
     return { value, stale: false };
   } catch (error) {
     if (entry) {

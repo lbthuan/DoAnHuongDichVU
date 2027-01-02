@@ -54,116 +54,144 @@ export const MICROSERVICE_DATABASES = [
       'branches',
     ],
     schemaSql: `
-      CREATE TABLE dbo.branches (
-        id             NVARCHAR(20)  NOT NULL CONSTRAINT PK_branches PRIMARY KEY,
-        name           NVARCHAR(100) NOT NULL,
-        address        NVARCHAR(200) NOT NULL,
-        phone          NVARCHAR(20)  NULL,
-        lat            FLOAT         NULL,
-        lng            FLOAT         NULL,
-        is_main_branch BIT           NOT NULL CONSTRAINT DF_branches_main DEFAULT 0,
-        CONSTRAINT CK_branches_main CHECK (is_main_branch IN (0, 1))
-      );
+      IF OBJECT_ID(N'dbo.branches', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.branches (
+          id             NVARCHAR(20)  NOT NULL CONSTRAINT PK_branches PRIMARY KEY,
+          name           NVARCHAR(100) NOT NULL,
+          address        NVARCHAR(200) NOT NULL,
+          phone          NVARCHAR(20)  NULL,
+          lat            FLOAT         NULL,
+          lng            FLOAT         NULL,
+          is_main_branch BIT           NOT NULL CONSTRAINT DF_branches_main DEFAULT 0,
+          CONSTRAINT CK_branches_main CHECK (is_main_branch IN (0, 1))
+        );
+      END;
 
-      CREATE TABLE dbo.staff (
-        id                 NVARCHAR(20)  NOT NULL CONSTRAINT PK_staff PRIMARY KEY,
-        branch_id          NVARCHAR(20)  NOT NULL,
-        code               NVARCHAR(10)  NOT NULL,
-        name               NVARCHAR(100) NOT NULL,
-        phone              NVARCHAR(20)  NULL,
-        citizen_id         NVARCHAR(12)  NULL,
-        email              NVARCHAR(100) NOT NULL CONSTRAINT UQ_staff_email UNIQUE,
-        role               NVARCHAR(30)  NOT NULL,
-        status             NVARCHAR(20)  NOT NULL CONSTRAINT DF_staff_status DEFAULT N'ACTIVE',
-        is_cashier         BIT           NOT NULL CONSTRAINT DF_staff_cashier DEFAULT 0,
-        is_logged_in_pos   BIT           NOT NULL CONSTRAINT DF_staff_pos DEFAULT 0,
-        last_active_pos_at DATETIME2(0)  NULL,
-        last_active_at     DATETIME2(0)  NULL,
-        joined_at          DATETIME2(0)  NULL,
-        last_login_at      DATETIME2(0)  NULL,
-        lock_reason        NVARCHAR(300) NULL,
-        deleted_at         DATETIME2(0)  NULL,
-        CONSTRAINT FK_staff_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
-        CONSTRAINT CK_staff_status CHECK (status IN (N'ACTIVE', N'LOCKED')),
-        CONSTRAINT CK_staff_cashier CHECK (is_cashier IN (0, 1)),
-        CONSTRAINT CK_staff_pos CHECK (is_logged_in_pos IN (0, 1))
-      );
-      CREATE INDEX idx_staff_branch ON dbo.staff(branch_id);
+      IF OBJECT_ID(N'dbo.staff', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.staff (
+          id                 NVARCHAR(20)  NOT NULL CONSTRAINT PK_staff PRIMARY KEY,
+          branch_id          NVARCHAR(20)  NOT NULL,
+          code               NVARCHAR(10)  NOT NULL,
+          name               NVARCHAR(100) NOT NULL,
+          phone              NVARCHAR(20)  NULL,
+          citizen_id         NVARCHAR(12)  NULL,
+          email              NVARCHAR(100) NOT NULL CONSTRAINT UQ_staff_email UNIQUE,
+          role               NVARCHAR(30)  NOT NULL,
+          status             NVARCHAR(20)  NOT NULL CONSTRAINT DF_staff_status DEFAULT N'ACTIVE',
+          is_cashier         BIT           NOT NULL CONSTRAINT DF_staff_cashier DEFAULT 0,
+          is_logged_in_pos   BIT           NOT NULL CONSTRAINT DF_staff_pos DEFAULT 0,
+          last_active_pos_at DATETIME2(0)  NULL,
+          last_active_at     DATETIME2(0)  NULL,
+          joined_at          DATETIME2(0)  NULL,
+          last_login_at      DATETIME2(0)  NULL,
+          lock_reason        NVARCHAR(300) NULL,
+          deleted_at         DATETIME2(0)  NULL,
+          CONSTRAINT FK_staff_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+          CONSTRAINT CK_staff_status CHECK (status IN (N'ACTIVE', N'LOCKED')),
+          CONSTRAINT CK_staff_cashier CHECK (is_cashier IN (0, 1)),
+          CONSTRAINT CK_staff_pos CHECK (is_logged_in_pos IN (0, 1))
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.staff') AND name = N'idx_staff_branch')
+        CREATE INDEX idx_staff_branch ON dbo.staff(branch_id);
 
-      CREATE TABLE dbo.staff_branch_assignments (
-        staff_id  NVARCHAR(20) NOT NULL,
-        branch_id NVARCHAR(20) NOT NULL,
-        CONSTRAINT PK_staff_branch_assignments PRIMARY KEY (staff_id, branch_id),
-        CONSTRAINT FK_staff_branch_assignments_staff FOREIGN KEY (staff_id)
-          REFERENCES dbo.staff(id) ON DELETE CASCADE,
-        CONSTRAINT FK_staff_branch_assignments_branch FOREIGN KEY (branch_id)
-          REFERENCES dbo.branches(id)
-      );
-      CREATE INDEX idx_staff_branch_assignments_branch
+      IF OBJECT_ID(N'dbo.staff_branch_assignments', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.staff_branch_assignments (
+          staff_id  NVARCHAR(20) NOT NULL,
+          branch_id NVARCHAR(20) NOT NULL,
+          CONSTRAINT PK_staff_branch_assignments PRIMARY KEY (staff_id, branch_id),
+          CONSTRAINT FK_staff_branch_assignments_staff FOREIGN KEY (staff_id)
+            REFERENCES dbo.staff(id) ON DELETE CASCADE,
+          CONSTRAINT FK_staff_branch_assignments_branch FOREIGN KEY (branch_id)
+            REFERENCES dbo.branches(id)
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.staff_branch_assignments') AND name = N'idx_staff_branch_assignments_branch')
+        CREATE INDEX idx_staff_branch_assignments_branch
         ON dbo.staff_branch_assignments(branch_id, staff_id);
 
-      CREATE TABLE dbo.staff_permissions (
-        staff_id   NVARCHAR(20) NOT NULL,
-        permission NVARCHAR(20) NOT NULL,
-        enabled    BIT          NOT NULL,
-        CONSTRAINT PK_staff_permissions PRIMARY KEY (staff_id, permission),
-        CONSTRAINT FK_permissions_staff FOREIGN KEY (staff_id)
-          REFERENCES dbo.staff(id) ON DELETE CASCADE,
-        CONSTRAINT CK_permissions_name CHECK (permission IN
-          (N'orders', N'products', N'pricing', N'import', N'inventory', N'revenue', N'staff')),
-        CONSTRAINT CK_permissions_enabled CHECK (enabled IN (0, 1))
-      );
+      IF OBJECT_ID(N'dbo.staff_permissions', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.staff_permissions (
+          staff_id   NVARCHAR(20) NOT NULL,
+          permission NVARCHAR(20) NOT NULL,
+          enabled    BIT          NOT NULL,
+          CONSTRAINT PK_staff_permissions PRIMARY KEY (staff_id, permission),
+          CONSTRAINT FK_permissions_staff FOREIGN KEY (staff_id)
+            REFERENCES dbo.staff(id) ON DELETE CASCADE,
+          CONSTRAINT CK_permissions_name CHECK (permission IN
+            (N'orders', N'products', N'pricing', N'import', N'inventory', N'revenue', N'staff')),
+          CONSTRAINT CK_permissions_enabled CHECK (enabled IN (0, 1))
+        );
+      END;
 
-      CREATE TABLE dbo.accounts (
-        user_id       NVARCHAR(20)  NOT NULL CONSTRAINT PK_accounts PRIMARY KEY,
-        staff_id      NVARCHAR(20)  NULL,
-        name          NVARCHAR(100) NOT NULL,
-        phone         NVARCHAR(30)  NULL,
-        email         NVARCHAR(100) NOT NULL CONSTRAINT UQ_accounts_email UNIQUE,
-        password_hash NVARCHAR(300) NOT NULL,
-        role          NVARCHAR(20)  NOT NULL,
-        branch_id     NVARCHAR(20)  NULL,
-        CONSTRAINT FK_accounts_staff FOREIGN KEY (staff_id) REFERENCES dbo.staff(id) ON DELETE CASCADE,
-        CONSTRAINT FK_accounts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
-        CONSTRAINT CK_accounts_role CHECK (role IN (N'ADMIN', N'MANAGER', N'STAFF', N'CUSTOMER'))
-      );
+      IF OBJECT_ID(N'dbo.accounts', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.accounts (
+          user_id       NVARCHAR(20)  NOT NULL CONSTRAINT PK_accounts PRIMARY KEY,
+          staff_id      NVARCHAR(20)  NULL,
+          name          NVARCHAR(100) NOT NULL,
+          phone         NVARCHAR(30)  NULL,
+          email         NVARCHAR(100) NOT NULL CONSTRAINT UQ_accounts_email UNIQUE,
+          password_hash NVARCHAR(300) NOT NULL,
+          role          NVARCHAR(20)  NOT NULL,
+          branch_id     NVARCHAR(20)  NULL,
+          CONSTRAINT FK_accounts_staff FOREIGN KEY (staff_id) REFERENCES dbo.staff(id) ON DELETE CASCADE,
+          CONSTRAINT FK_accounts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+          CONSTRAINT CK_accounts_role CHECK (role IN (N'ADMIN', N'MANAGER', N'STAFF', N'CUSTOMER'))
+        );
+      END;
 
-      CREATE TABLE dbo.user_sessions (
-        id              NVARCHAR(40) NOT NULL CONSTRAINT PK_user_sessions PRIMARY KEY,
-        user_id         NVARCHAR(20) NOT NULL,
-        store_id        NVARCHAR(20) NULL,
-        role            NVARCHAR(20) NOT NULL,
-        client_platform NVARCHAR(20) NOT NULL CONSTRAINT DF_sessions_platform DEFAULT N'web',
-        login_at        DATETIME2(0) NOT NULL CONSTRAINT DF_sessions_login DEFAULT SYSUTCDATETIME(),
-        last_active_at  DATETIME2(0) NOT NULL CONSTRAINT DF_sessions_active DEFAULT SYSUTCDATETIME(),
-        logout_at       DATETIME2(0) NULL,
-        CONSTRAINT FK_user_sessions_user FOREIGN KEY (user_id) REFERENCES dbo.accounts(user_id)
-      );
-      CREATE INDEX idx_user_sessions_user ON dbo.user_sessions(user_id, logout_at, last_active_at DESC);
-      CREATE INDEX idx_user_sessions_store ON dbo.user_sessions(store_id, logout_at, last_active_at DESC);
+      IF OBJECT_ID(N'dbo.user_sessions', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.user_sessions (
+          id              NVARCHAR(40) NOT NULL CONSTRAINT PK_user_sessions PRIMARY KEY,
+          user_id         NVARCHAR(20) NOT NULL,
+          store_id        NVARCHAR(20) NULL,
+          role            NVARCHAR(20) NOT NULL,
+          client_platform NVARCHAR(20) NOT NULL CONSTRAINT DF_sessions_platform DEFAULT N'web',
+          login_at        DATETIME2(0) NOT NULL CONSTRAINT DF_sessions_login DEFAULT SYSUTCDATETIME(),
+          last_active_at  DATETIME2(0) NOT NULL CONSTRAINT DF_sessions_active DEFAULT SYSUTCDATETIME(),
+          logout_at       DATETIME2(0) NULL,
+          CONSTRAINT FK_user_sessions_user FOREIGN KEY (user_id) REFERENCES dbo.accounts(user_id)
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.user_sessions') AND name = N'idx_user_sessions_user')
+        CREATE INDEX idx_user_sessions_user ON dbo.user_sessions(user_id, logout_at, last_active_at DESC);
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.user_sessions') AND name = N'idx_user_sessions_store')
+        CREATE INDEX idx_user_sessions_store ON dbo.user_sessions(store_id, logout_at, last_active_at DESC);
 
-      CREATE TABLE dbo.notifications (
-        id                NVARCHAR(40)  NOT NULL CONSTRAINT PK_notifications PRIMARY KEY,
-        recipient_user_id NVARCHAR(20)  NOT NULL,
-        type              NVARCHAR(30)  NOT NULL,
-        title             NVARCHAR(150) NOT NULL,
-        message           NVARCHAR(500) NOT NULL,
-        target_path       NVARCHAR(300) NULL,
-        entity_type       NVARCHAR(30)  NULL,
-        entity_id         NVARCHAR(40)  NULL,
-        idempotency_key   NVARCHAR(100) NULL,
-        is_read           BIT           NOT NULL CONSTRAINT DF_notifications_is_read DEFAULT 0,
-        read_at           DATETIME2(0)  NULL,
-        created_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_notifications_created DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT FK_notifications_recipient FOREIGN KEY (recipient_user_id)
-          REFERENCES dbo.accounts(user_id) ON DELETE CASCADE,
-        CONSTRAINT CK_notifications_read CHECK (
-          (is_read = 0 AND read_at IS NULL) OR (is_read = 1 AND read_at IS NOT NULL)
-        )
-      );
-      CREATE INDEX idx_notifications_recipient_created ON dbo.notifications(recipient_user_id, created_at DESC, id DESC);
-      CREATE INDEX idx_notifications_recipient_unread ON dbo.notifications(recipient_user_id, is_read, created_at DESC);
-      CREATE UNIQUE INDEX ux_notifications_recipient_idempotency
+      IF OBJECT_ID(N'dbo.notifications', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.notifications (
+          id                NVARCHAR(40)  NOT NULL CONSTRAINT PK_notifications PRIMARY KEY,
+          recipient_user_id NVARCHAR(20)  NOT NULL,
+          type              NVARCHAR(30)  NOT NULL,
+          title             NVARCHAR(150) NOT NULL,
+          message           NVARCHAR(500) NOT NULL,
+          target_path       NVARCHAR(300) NULL,
+          entity_type       NVARCHAR(30)  NULL,
+          entity_id         NVARCHAR(40)  NULL,
+          idempotency_key   NVARCHAR(100) NULL,
+          is_read           BIT           NOT NULL CONSTRAINT DF_notifications_is_read DEFAULT 0,
+          read_at           DATETIME2(0)  NULL,
+          created_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_notifications_created DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT FK_notifications_recipient FOREIGN KEY (recipient_user_id)
+            REFERENCES dbo.accounts(user_id) ON DELETE CASCADE,
+          CONSTRAINT CK_notifications_read CHECK (
+            (is_read = 0 AND read_at IS NULL) OR (is_read = 1 AND read_at IS NOT NULL)
+          )
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.notifications') AND name = N'idx_notifications_recipient_created')
+        CREATE INDEX idx_notifications_recipient_created ON dbo.notifications(recipient_user_id, created_at DESC, id DESC);
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.notifications') AND name = N'idx_notifications_recipient_unread')
+        CREATE INDEX idx_notifications_recipient_unread ON dbo.notifications(recipient_user_id, is_read, created_at DESC);
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.notifications') AND name = N'ux_notifications_recipient_idempotency')
+        CREATE UNIQUE INDEX ux_notifications_recipient_idempotency
         ON dbo.notifications(recipient_user_id, idempotency_key)
         WHERE idempotency_key IS NOT NULL;
     `,
@@ -224,39 +252,48 @@ export const MICROSERVICE_DATABASES = [
     markerTable: 'products',
     dropOrder: ['products', 'categories'],
     schemaSql: `
-      CREATE TABLE dbo.categories (
-        id          NVARCHAR(20)  NOT NULL CONSTRAINT PK_categories PRIMARY KEY,
-        name        NVARCHAR(50)  NOT NULL,
-        description NVARCHAR(200) NULL,
-        created_at  DATETIME2(0)  NOT NULL CONSTRAINT DF_categories_created DEFAULT SYSUTCDATETIME(),
-        updated_at  DATETIME2(0)  NOT NULL CONSTRAINT DF_categories_updated DEFAULT SYSUTCDATETIME()
-      );
-      CREATE UNIQUE INDEX ux_categories_name ON dbo.categories(name);
+      IF OBJECT_ID(N'dbo.categories', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.categories (
+          id          NVARCHAR(20)  NOT NULL CONSTRAINT PK_categories PRIMARY KEY,
+          name        NVARCHAR(50)  NOT NULL,
+          description NVARCHAR(200) NULL,
+          created_at  DATETIME2(0)  NOT NULL CONSTRAINT DF_categories_created DEFAULT SYSUTCDATETIME(),
+          updated_at  DATETIME2(0)  NOT NULL CONSTRAINT DF_categories_updated DEFAULT SYSUTCDATETIME()
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.categories') AND name = N'ux_categories_name')
+        CREATE UNIQUE INDEX ux_categories_name ON dbo.categories(name);
 
-      CREATE TABLE dbo.products (
-        sku                    NVARCHAR(20)  NOT NULL CONSTRAINT PK_products PRIMARY KEY,
-        name                   NVARCHAR(200) NOT NULL,
-        category               NVARCHAR(50)  NOT NULL,
-        category_id            NVARCHAR(20)  NULL,
-        unit                   NVARCHAR(20)  NOT NULL,
-        price                  INT           NOT NULL,
-        cost_price             INT           NULL,
-        barcode                NVARCHAR(50)  NULL,
-        capacity_weight        NVARCHAR(80)  NULL,
-        appearance_description NVARCHAR(300) NULL,
-        image_mime_type        NVARCHAR(50)  NULL,
-        image_base64           NVARCHAR(MAX) NULL,
-        min_threshold          INT           NOT NULL CONSTRAINT DF_products_min DEFAULT 10,
-        image_file             NVARCHAR(50)  NULL,
-        status                 NVARCHAR(20)  NOT NULL CONSTRAINT DF_products_status DEFAULT N'ACTIVE',
-        created_at             DATETIME2(0)  NOT NULL CONSTRAINT DF_products_created DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT FK_products_category FOREIGN KEY (category_id) REFERENCES dbo.categories(id),
-        CONSTRAINT CK_products_price CHECK (price >= 0),
-        CONSTRAINT CK_products_cost_price CHECK (cost_price IS NULL OR cost_price >= 0),
-        CONSTRAINT CK_products_min CHECK (min_threshold >= 0)
-      );
-      CREATE UNIQUE INDEX ux_products_barcode ON dbo.products(barcode) WHERE barcode IS NOT NULL;
-      CREATE INDEX idx_products_category_id ON dbo.products(category_id);
+      IF OBJECT_ID(N'dbo.products', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.products (
+          sku                    NVARCHAR(20)  NOT NULL CONSTRAINT PK_products PRIMARY KEY,
+          name                   NVARCHAR(200) NOT NULL,
+          category               NVARCHAR(50)  NOT NULL,
+          category_id            NVARCHAR(20)  NULL,
+          unit                   NVARCHAR(20)  NOT NULL,
+          price                  INT           NOT NULL,
+          cost_price             INT           NULL,
+          barcode                NVARCHAR(50)  NULL,
+          capacity_weight        NVARCHAR(80)  NULL,
+          appearance_description NVARCHAR(300) NULL,
+          image_mime_type        NVARCHAR(50)  NULL,
+          image_base64           NVARCHAR(MAX) NULL,
+          min_threshold          INT           NOT NULL CONSTRAINT DF_products_min DEFAULT 10,
+          image_file             NVARCHAR(50)  NULL,
+          status                 NVARCHAR(20)  NOT NULL CONSTRAINT DF_products_status DEFAULT N'ACTIVE',
+          created_at             DATETIME2(0)  NOT NULL CONSTRAINT DF_products_created DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT FK_products_category FOREIGN KEY (category_id) REFERENCES dbo.categories(id),
+          CONSTRAINT CK_products_price CHECK (price >= 0),
+          CONSTRAINT CK_products_cost_price CHECK (cost_price IS NULL OR cost_price >= 0),
+          CONSTRAINT CK_products_min CHECK (min_threshold >= 0)
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.products') AND name = N'ux_products_barcode')
+        CREATE UNIQUE INDEX ux_products_barcode ON dbo.products(barcode) WHERE barcode IS NOT NULL;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.products') AND name = N'idx_products_category_id')
+        CREATE INDEX idx_products_category_id ON dbo.products(category_id);
     `,
     seedSql: `
       IF NOT EXISTS (SELECT 1 FROM dbo.products)
@@ -343,167 +380,211 @@ export const MICROSERVICE_DATABASES = [
       'idempotency_keys',
     ],
     schemaSql: `
-      CREATE TABLE dbo.inventory (
-        id         NVARCHAR(20) NOT NULL CONSTRAINT PK_inventory PRIMARY KEY,
-        branch_id  NVARCHAR(20) NOT NULL,
-        sku        NVARCHAR(20) NOT NULL,
-        quantity   INT          NOT NULL CONSTRAINT DF_inventory_qty DEFAULT 0,
-        updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_updated DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT UQ_inventory_branch_sku UNIQUE (branch_id, sku),
-        CONSTRAINT CK_inventory_qty CHECK (quantity >= 0)
-      );
-      CREATE INDEX idx_inventory_branch ON dbo.inventory(branch_id);
-      CREATE INDEX idx_inventory_sku ON dbo.inventory(sku);
+      IF OBJECT_ID(N'dbo.inventory', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.inventory (
+          id         NVARCHAR(20) NOT NULL CONSTRAINT PK_inventory PRIMARY KEY,
+          branch_id  NVARCHAR(20) NOT NULL,
+          sku        NVARCHAR(20) NOT NULL,
+          quantity   INT          NOT NULL CONSTRAINT DF_inventory_qty DEFAULT 0,
+          updated_at DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_updated DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT UQ_inventory_branch_sku UNIQUE (branch_id, sku),
+          CONSTRAINT CK_inventory_qty CHECK (quantity >= 0)
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.inventory') AND name = N'idx_inventory_branch')
+        CREATE INDEX idx_inventory_branch ON dbo.inventory(branch_id);
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.inventory') AND name = N'idx_inventory_sku')
+        CREATE INDEX idx_inventory_sku ON dbo.inventory(sku);
 
-      CREATE TABLE dbo.stock_transfers (
-        id                   NVARCHAR(20)  NOT NULL CONSTRAINT PK_stock_transfers PRIMARY KEY,
-        code                 NVARCHAR(30)  NOT NULL CONSTRAINT UQ_stock_transfers_code UNIQUE,
-        type                 NVARCHAR(20)  NOT NULL,
-        status               NVARCHAR(20)  NOT NULL CONSTRAINT DF_transfers_status DEFAULT N'PENDING',
-        from_branch_id       NVARCHAR(20)  NULL,
-        to_branch_id         NVARCHAR(20)  NOT NULL,
-        created_by_name      NVARCHAR(100) NOT NULL,
-        handler_name         NVARCHAR(100) NULL,
-        receiver_name        NVARCHAR(100) NULL,
-        handled_by_name      NVARCHAR(100) NULL,
-        note                 NVARCHAR(300) NULL,
-        shortage_note        NVARCHAR(300) NULL,
-        shortage_reported_at DATETIME2(0)  NULL,
-        reject_reason        NVARCHAR(300) NULL,
-        created_at           DATETIME2(0)  NOT NULL,
-        CONSTRAINT CK_transfers_type CHECK (type IN (N'IMPORT', N'TRANSFER')),
-        CONSTRAINT CK_transfers_status CHECK (status IN (N'PENDING', N'APPROVED', N'RECEIVED', N'SHORTAGE', N'CANCELLED', N'REJECTED'))
-      );
-      CREATE INDEX idx_transfers_to ON dbo.stock_transfers(to_branch_id);
-      CREATE INDEX idx_transfers_from ON dbo.stock_transfers(from_branch_id);
+      IF OBJECT_ID(N'dbo.stock_transfers', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.stock_transfers (
+          id                   NVARCHAR(20)  NOT NULL CONSTRAINT PK_stock_transfers PRIMARY KEY,
+          code                 NVARCHAR(30)  NOT NULL CONSTRAINT UQ_stock_transfers_code UNIQUE,
+          type                 NVARCHAR(20)  NOT NULL,
+          status               NVARCHAR(20)  NOT NULL CONSTRAINT DF_transfers_status DEFAULT N'PENDING',
+          from_branch_id       NVARCHAR(20)  NULL,
+          to_branch_id         NVARCHAR(20)  NOT NULL,
+          created_by_name      NVARCHAR(100) NOT NULL,
+          handler_name         NVARCHAR(100) NULL,
+          receiver_name        NVARCHAR(100) NULL,
+          handled_by_name      NVARCHAR(100) NULL,
+          note                 NVARCHAR(300) NULL,
+          shortage_note        NVARCHAR(300) NULL,
+          shortage_reported_at DATETIME2(0)  NULL,
+          reject_reason        NVARCHAR(300) NULL,
+          created_at           DATETIME2(0)  NOT NULL,
+          CONSTRAINT CK_transfers_type CHECK (type IN (N'IMPORT', N'TRANSFER')),
+          CONSTRAINT CK_transfers_status CHECK (status IN (N'PENDING', N'APPROVED', N'RECEIVED', N'SHORTAGE', N'CANCELLED', N'REJECTED'))
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.stock_transfers') AND name = N'idx_transfers_to')
+        CREATE INDEX idx_transfers_to ON dbo.stock_transfers(to_branch_id);
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.stock_transfers') AND name = N'idx_transfers_from')
+        CREATE INDEX idx_transfers_from ON dbo.stock_transfers(from_branch_id);
 
-      CREATE TABLE dbo.stock_transfer_items (
-        id           INT           NOT NULL IDENTITY(1, 1) CONSTRAINT PK_transfer_items PRIMARY KEY,
-        transfer_id  NVARCHAR(20)  NOT NULL,
-        item_id      NVARCHAR(20)  NOT NULL,
-        item_name    NVARCHAR(200) NOT NULL,
-        quantity     INT           NOT NULL,
-        unit         NVARCHAR(20)  NOT NULL,
-        import_price INT           NULL,
-        expiry_date  DATE          NULL,
-        CONSTRAINT FK_transfer_items_transfer FOREIGN KEY (transfer_id)
-          REFERENCES dbo.stock_transfers(id) ON DELETE CASCADE,
-        CONSTRAINT CK_transfer_items_qty CHECK (quantity > 0),
-        CONSTRAINT CK_transfer_items_import_price CHECK (import_price IS NULL OR import_price >= 0)
-      );
-      CREATE INDEX idx_transfer_items_transfer ON dbo.stock_transfer_items(transfer_id);
+      IF OBJECT_ID(N'dbo.stock_transfer_items', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.stock_transfer_items (
+          id           INT           NOT NULL IDENTITY(1, 1) CONSTRAINT PK_transfer_items PRIMARY KEY,
+          transfer_id  NVARCHAR(20)  NOT NULL,
+          item_id      NVARCHAR(20)  NOT NULL,
+          item_name    NVARCHAR(200) NOT NULL,
+          quantity     INT           NOT NULL,
+          unit         NVARCHAR(20)  NOT NULL,
+          import_price INT           NULL,
+          expiry_date  DATE          NULL,
+          CONSTRAINT FK_transfer_items_transfer FOREIGN KEY (transfer_id)
+            REFERENCES dbo.stock_transfers(id) ON DELETE CASCADE,
+          CONSTRAINT CK_transfer_items_qty CHECK (quantity > 0),
+          CONSTRAINT CK_transfer_items_import_price CHECK (import_price IS NULL OR import_price >= 0)
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.stock_transfer_items') AND name = N'idx_transfer_items_transfer')
+        CREATE INDEX idx_transfer_items_transfer ON dbo.stock_transfer_items(transfer_id);
 
-      CREATE TABLE dbo.inventory_lots (
-        id                 NVARCHAR(40) NOT NULL CONSTRAINT PK_inventory_lots PRIMARY KEY,
-        branch_id          NVARCHAR(20) NOT NULL,
-        sku                NVARCHAR(20) NOT NULL,
-        source_transfer_id NVARCHAR(20) NULL,
-        received_quantity  INT          NOT NULL,
-        remaining_quantity INT          NOT NULL,
-        expiry_date        DATE         NULL,
-        created_at         DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_lots_created DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT FK_inventory_lots_receipt FOREIGN KEY (source_transfer_id) REFERENCES dbo.stock_transfers(id),
-        CONSTRAINT CK_inventory_lots_received CHECK (received_quantity > 0),
-        CONSTRAINT CK_inventory_lots_remaining CHECK (remaining_quantity >= 0 AND remaining_quantity <= received_quantity)
-      );
-      CREATE INDEX idx_inventory_lots_expiry ON dbo.inventory_lots(branch_id, sku, expiry_date, remaining_quantity);
+      IF OBJECT_ID(N'dbo.inventory_lots', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.inventory_lots (
+          id                 NVARCHAR(40) NOT NULL CONSTRAINT PK_inventory_lots PRIMARY KEY,
+          branch_id          NVARCHAR(20) NOT NULL,
+          sku                NVARCHAR(20) NOT NULL,
+          source_transfer_id NVARCHAR(20) NULL,
+          received_quantity  INT          NOT NULL,
+          remaining_quantity INT          NOT NULL,
+          expiry_date        DATE         NULL,
+          created_at         DATETIME2(0) NOT NULL CONSTRAINT DF_inventory_lots_created DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT FK_inventory_lots_receipt FOREIGN KEY (source_transfer_id) REFERENCES dbo.stock_transfers(id),
+          CONSTRAINT CK_inventory_lots_received CHECK (received_quantity > 0),
+          CONSTRAINT CK_inventory_lots_remaining CHECK (remaining_quantity >= 0 AND remaining_quantity <= received_quantity)
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.inventory_lots') AND name = N'idx_inventory_lots_expiry')
+        CREATE INDEX idx_inventory_lots_expiry ON dbo.inventory_lots(branch_id, sku, expiry_date, remaining_quantity);
 
-      CREATE TABLE dbo.stock_transfer_shortage_lines (
-        transfer_id       NVARCHAR(20)  NOT NULL,
-        item_id           NVARCHAR(20)  NOT NULL,
-        item_name         NVARCHAR(200) NOT NULL,
-        unit              NVARCHAR(20)  NOT NULL,
-        expected_quantity INT           NOT NULL,
-        missing_quantity  INT           NOT NULL,
-        received_quantity INT           NOT NULL,
-        CONSTRAINT PK_shortage_lines PRIMARY KEY (transfer_id, item_id),
-        CONSTRAINT FK_shortage_transfer FOREIGN KEY (transfer_id)
-          REFERENCES dbo.stock_transfers(id) ON DELETE CASCADE,
-        CONSTRAINT CK_shortage_missing CHECK (missing_quantity >= 0)
-      );
+      IF OBJECT_ID(N'dbo.stock_transfer_shortage_lines', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.stock_transfer_shortage_lines (
+          transfer_id       NVARCHAR(20)  NOT NULL,
+          item_id           NVARCHAR(20)  NOT NULL,
+          item_name         NVARCHAR(200) NOT NULL,
+          unit              NVARCHAR(20)  NOT NULL,
+          expected_quantity INT           NOT NULL,
+          missing_quantity  INT           NOT NULL,
+          received_quantity INT           NOT NULL,
+          CONSTRAINT PK_shortage_lines PRIMARY KEY (transfer_id, item_id),
+          CONSTRAINT FK_shortage_transfer FOREIGN KEY (transfer_id)
+            REFERENCES dbo.stock_transfers(id) ON DELETE CASCADE,
+          CONSTRAINT CK_shortage_missing CHECK (missing_quantity >= 0)
+        );
+      END;
 
-      CREATE TABLE dbo.stock_audits (
-        id                 NVARCHAR(40)  NOT NULL CONSTRAINT PK_stock_audits PRIMARY KEY,
-        branch_id          NVARCHAR(20)  NOT NULL,
-        status             NVARCHAR(20)  NOT NULL CONSTRAINT DF_stock_audits_status DEFAULT N'DRAFT',
-        note               NVARCHAR(500) NULL,
-        created_by_user_id NVARCHAR(20)  NULL,
-        created_by_name    NVARCHAR(100) NOT NULL,
-        created_at         DATETIME2(0)  NOT NULL CONSTRAINT DF_stock_audits_created DEFAULT SYSUTCDATETIME(),
-        closed_by_name     NVARCHAR(100) NULL,
-        closed_at          DATETIME2(0)  NULL,
-        CONSTRAINT CK_stock_audits_status CHECK (status IN (N'DRAFT', N'COUNTED', N'CLOSED', N'CANCELLED'))
-      );
-      CREATE INDEX idx_stock_audits_branch_created ON dbo.stock_audits(branch_id, created_at DESC, id DESC);
+      IF OBJECT_ID(N'dbo.stock_audits', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.stock_audits (
+          id                 NVARCHAR(40)  NOT NULL CONSTRAINT PK_stock_audits PRIMARY KEY,
+          branch_id          NVARCHAR(20)  NOT NULL,
+          status             NVARCHAR(20)  NOT NULL CONSTRAINT DF_stock_audits_status DEFAULT N'DRAFT',
+          note               NVARCHAR(500) NULL,
+          created_by_user_id NVARCHAR(20)  NULL,
+          created_by_name    NVARCHAR(100) NOT NULL,
+          created_at         DATETIME2(0)  NOT NULL CONSTRAINT DF_stock_audits_created DEFAULT SYSUTCDATETIME(),
+          closed_by_name     NVARCHAR(100) NULL,
+          closed_at          DATETIME2(0)  NULL,
+          CONSTRAINT CK_stock_audits_status CHECK (status IN (N'DRAFT', N'COUNTED', N'CLOSED', N'CANCELLED'))
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.stock_audits') AND name = N'idx_stock_audits_branch_created')
+        CREATE INDEX idx_stock_audits_branch_created ON dbo.stock_audits(branch_id, created_at DESC, id DESC);
 
-      CREATE TABLE dbo.stock_audit_items (
-        audit_id         NVARCHAR(40)  NOT NULL,
-        sku              NVARCHAR(20)  NOT NULL,
-        product_name     NVARCHAR(200) NOT NULL,
-        unit             NVARCHAR(20)  NOT NULL,
-        system_quantity  INT           NOT NULL,
-        counted_quantity INT           NULL,
-        difference       INT           NULL,
-        CONSTRAINT PK_stock_audit_items PRIMARY KEY (audit_id, sku),
-        CONSTRAINT FK_stock_audit_items_audit FOREIGN KEY (audit_id)
-          REFERENCES dbo.stock_audits(id) ON DELETE CASCADE,
-        CONSTRAINT CK_stock_audit_items_system CHECK (system_quantity >= 0),
-        CONSTRAINT CK_stock_audit_items_counted CHECK (counted_quantity IS NULL OR counted_quantity >= 0)
-      );
+      IF OBJECT_ID(N'dbo.stock_audit_items', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.stock_audit_items (
+          audit_id         NVARCHAR(40)  NOT NULL,
+          sku              NVARCHAR(20)  NOT NULL,
+          product_name     NVARCHAR(200) NOT NULL,
+          unit             NVARCHAR(20)  NOT NULL,
+          system_quantity  INT           NOT NULL,
+          counted_quantity INT           NULL,
+          difference       INT           NULL,
+          CONSTRAINT PK_stock_audit_items PRIMARY KEY (audit_id, sku),
+          CONSTRAINT FK_stock_audit_items_audit FOREIGN KEY (audit_id)
+            REFERENCES dbo.stock_audits(id) ON DELETE CASCADE,
+          CONSTRAINT CK_stock_audit_items_system CHECK (system_quantity >= 0),
+          CONSTRAINT CK_stock_audit_items_counted CHECK (counted_quantity IS NULL OR counted_quantity >= 0)
+        );
+      END;
 
-      CREATE TABLE dbo.purchase_drafts (
-        id                 NVARCHAR(40)  NOT NULL CONSTRAINT PK_purchase_drafts PRIMARY KEY,
-        code               NVARCHAR(30)  NOT NULL,
-        branch_id          NVARCHAR(20)  NOT NULL,
-        created_by_user_id NVARCHAR(20)  NOT NULL,
-        created_by_name    NVARCHAR(100) NOT NULL,
-        payload            NVARCHAR(MAX) NOT NULL,
-        updated_at         DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSUTCDATETIME()
-      );
-      CREATE INDEX idx_purchase_drafts_owner ON dbo.purchase_drafts(created_by_user_id, updated_at DESC);
+      IF OBJECT_ID(N'dbo.purchase_drafts', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.purchase_drafts (
+          id                 NVARCHAR(40)  NOT NULL CONSTRAINT PK_purchase_drafts PRIMARY KEY,
+          code               NVARCHAR(30)  NOT NULL,
+          branch_id          NVARCHAR(20)  NOT NULL,
+          created_by_user_id NVARCHAR(20)  NOT NULL,
+          created_by_name    NVARCHAR(100) NOT NULL,
+          payload            NVARCHAR(MAX) NOT NULL,
+          updated_at         DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSUTCDATETIME()
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.purchase_drafts') AND name = N'idx_purchase_drafts_owner')
+        CREATE INDEX idx_purchase_drafts_owner ON dbo.purchase_drafts(created_by_user_id, updated_at DESC);
 
-      CREATE TABLE dbo.expired_disposals (
-        id                 NVARCHAR(40)  NOT NULL CONSTRAINT PK_expired_disposals PRIMARY KEY,
-        code               NVARCHAR(40)  NOT NULL CONSTRAINT UQ_expired_disposals_code UNIQUE,
-        branch_id          NVARCHAR(20)  NOT NULL,
-        lot_id             NVARCHAR(40)  NULL,
-        sku                NVARCHAR(20)  NOT NULL,
-        product_name       NVARCHAR(200) NOT NULL,
-        quantity           INT           NOT NULL,
-        unit               NVARCHAR(20)  NOT NULL,
-        expiry_date        DATE          NULL,
-        reason             NVARCHAR(30)  NOT NULL CONSTRAINT DF_expired_disposals_reason DEFAULT N'EXPIRED',
-        note               NVARCHAR(500) NULL,
-        created_by_user_id NVARCHAR(20)  NOT NULL,
-        created_by_name    NVARCHAR(100) NOT NULL,
-        created_at         DATETIME2(0)  NOT NULL CONSTRAINT DF_expired_disposals_created DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT FK_expired_disposals_lot FOREIGN KEY (lot_id) REFERENCES dbo.inventory_lots(id),
-        CONSTRAINT CK_expired_disposals_quantity CHECK (quantity > 0),
-        CONSTRAINT CK_expired_disposals_reason CHECK (reason = N'EXPIRED')
-      );
-      CREATE INDEX idx_expired_disposals_branch_created ON dbo.expired_disposals(branch_id, created_at DESC, id DESC);
+      IF OBJECT_ID(N'dbo.expired_disposals', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.expired_disposals (
+          id                 NVARCHAR(40)  NOT NULL CONSTRAINT PK_expired_disposals PRIMARY KEY,
+          code               NVARCHAR(40)  NOT NULL CONSTRAINT UQ_expired_disposals_code UNIQUE,
+          branch_id          NVARCHAR(20)  NOT NULL,
+          lot_id             NVARCHAR(40)  NULL,
+          sku                NVARCHAR(20)  NOT NULL,
+          product_name       NVARCHAR(200) NOT NULL,
+          quantity           INT           NOT NULL,
+          unit               NVARCHAR(20)  NOT NULL,
+          expiry_date        DATE          NULL,
+          reason             NVARCHAR(30)  NOT NULL CONSTRAINT DF_expired_disposals_reason DEFAULT N'EXPIRED',
+          note               NVARCHAR(500) NULL,
+          created_by_user_id NVARCHAR(20)  NOT NULL,
+          created_by_name    NVARCHAR(100) NOT NULL,
+          created_at         DATETIME2(0)  NOT NULL CONSTRAINT DF_expired_disposals_created DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT FK_expired_disposals_lot FOREIGN KEY (lot_id) REFERENCES dbo.inventory_lots(id),
+          CONSTRAINT CK_expired_disposals_quantity CHECK (quantity > 0),
+          CONSTRAINT CK_expired_disposals_reason CHECK (reason = N'EXPIRED')
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.expired_disposals') AND name = N'idx_expired_disposals_branch_created')
+        CREATE INDEX idx_expired_disposals_branch_created ON dbo.expired_disposals(branch_id, created_at DESC, id DESC);
 
-      CREATE TABLE dbo.expired_disposal_evidence (
-        id          NVARCHAR(40)  NOT NULL CONSTRAINT PK_expired_disposal_evidence PRIMARY KEY,
-        disposal_id NVARCHAR(40)  NOT NULL,
-        file_name   NVARCHAR(200) NOT NULL,
-        mime_type   NVARCHAR(50)  NOT NULL,
-        data_base64 NVARCHAR(MAX) NOT NULL,
-        created_at  DATETIME2(0)  NOT NULL CONSTRAINT DF_expired_disposal_evidence_created DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT FK_expired_disposal_evidence_disposal FOREIGN KEY (disposal_id)
-          REFERENCES dbo.expired_disposals(id) ON DELETE CASCADE
-      );
-      CREATE INDEX idx_expired_disposal_evidence_disposal ON dbo.expired_disposal_evidence(disposal_id);
+      IF OBJECT_ID(N'dbo.expired_disposal_evidence', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.expired_disposal_evidence (
+          id          NVARCHAR(40)  NOT NULL CONSTRAINT PK_expired_disposal_evidence PRIMARY KEY,
+          disposal_id NVARCHAR(40)  NOT NULL,
+          file_name   NVARCHAR(200) NOT NULL,
+          mime_type   NVARCHAR(50)  NOT NULL,
+          data_base64 NVARCHAR(MAX) NOT NULL,
+          created_at  DATETIME2(0)  NOT NULL CONSTRAINT DF_expired_disposal_evidence_created DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT FK_expired_disposal_evidence_disposal FOREIGN KEY (disposal_id)
+            REFERENCES dbo.expired_disposals(id) ON DELETE CASCADE
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.expired_disposal_evidence') AND name = N'idx_expired_disposal_evidence_disposal')
+        CREATE INDEX idx_expired_disposal_evidence_disposal ON dbo.expired_disposal_evidence(disposal_id);
 
-      CREATE TABLE dbo.expired_disposal_drafts (
-        id                 NVARCHAR(40)  NOT NULL CONSTRAINT PK_expired_disposal_drafts PRIMARY KEY,
-        branch_id          NVARCHAR(20)  NOT NULL,
-        sku                NVARCHAR(20)  NOT NULL,
-        created_by_user_id NVARCHAR(20)  NOT NULL,
-        payload            NVARCHAR(MAX) NOT NULL,
-        updated_at         DATETIME2(0)  NOT NULL CONSTRAINT DF_expired_disposal_drafts_updated DEFAULT SYSUTCDATETIME()
-      );
-      CREATE INDEX idx_expired_disposal_drafts_user ON dbo.expired_disposal_drafts(created_by_user_id, updated_at DESC);
+      IF OBJECT_ID(N'dbo.expired_disposal_drafts', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.expired_disposal_drafts (
+          id                 NVARCHAR(40)  NOT NULL CONSTRAINT PK_expired_disposal_drafts PRIMARY KEY,
+          branch_id          NVARCHAR(20)  NOT NULL,
+          sku                NVARCHAR(20)  NOT NULL,
+          created_by_user_id NVARCHAR(20)  NOT NULL,
+          payload            NVARCHAR(MAX) NOT NULL,
+          updated_at         DATETIME2(0)  NOT NULL CONSTRAINT DF_expired_disposal_drafts_updated DEFAULT SYSUTCDATETIME()
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.expired_disposal_drafts') AND name = N'idx_expired_disposal_drafts_user')
+        CREATE INDEX idx_expired_disposal_drafts_user ON dbo.expired_disposal_drafts(created_by_user_id, updated_at DESC);
 
       ${IDEMPOTENCY_KEYS_DDL}
     `,
@@ -593,45 +674,54 @@ export const MICROSERVICE_DATABASES = [
     markerTable: 'orders',
     dropOrder: ['order_items', 'orders', 'idempotency_keys'],
     schemaSql: `
-      CREATE TABLE dbo.orders (
-        id              NVARCHAR(20)  NOT NULL CONSTRAINT PK_orders PRIMARY KEY,
-        code            NVARCHAR(30)  NOT NULL CONSTRAINT UQ_orders_code UNIQUE,
-        branch_id       NVARCHAR(20)  NOT NULL,
-        cashier_id      NVARCHAR(20)  NULL,
-        cashier_name    NVARCHAR(100) NOT NULL,
-        customer_id     NVARCHAR(40)  NULL,
-        customer_name   NVARCHAR(100) NULL,
-        customer_phone  NVARCHAR(20)  NULL,
-        voucher_code    NVARCHAR(40)  NULL,
-        payment_method  NVARCHAR(30)  NULL,
-        status          NVARCHAR(20)  NOT NULL CONSTRAINT DF_orders_status DEFAULT N'PENDING',
-        subtotal        INT           NULL,
-        discount_amount INT           NOT NULL CONSTRAINT DF_orders_discount DEFAULT 0,
-        total_amount    INT           NOT NULL,
-        points_earned   INT           NOT NULL CONSTRAINT DF_orders_points DEFAULT 0,
-        cancel_reason   NVARCHAR(300) NULL,
-        cancelled_at    DATETIME2(0)  NULL,
-        created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_orders_created DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT CK_orders_status CHECK (status IN (N'PENDING', N'COMPLETED', N'CANCELLED')),
-        CONSTRAINT CK_orders_total CHECK (total_amount >= 0)
-      );
-      CREATE INDEX idx_orders_branch ON dbo.orders(branch_id);
-      CREATE INDEX idx_orders_created ON dbo.orders(created_at);
+      IF OBJECT_ID(N'dbo.orders', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.orders (
+          id              NVARCHAR(20)  NOT NULL CONSTRAINT PK_orders PRIMARY KEY,
+          code            NVARCHAR(30)  NOT NULL CONSTRAINT UQ_orders_code UNIQUE,
+          branch_id       NVARCHAR(20)  NOT NULL,
+          cashier_id      NVARCHAR(20)  NULL,
+          cashier_name    NVARCHAR(100) NOT NULL,
+          customer_id     NVARCHAR(40)  NULL,
+          customer_name   NVARCHAR(100) NULL,
+          customer_phone  NVARCHAR(20)  NULL,
+          voucher_code    NVARCHAR(40)  NULL,
+          payment_method  NVARCHAR(30)  NULL,
+          status          NVARCHAR(20)  NOT NULL CONSTRAINT DF_orders_status DEFAULT N'PENDING',
+          subtotal        INT           NULL,
+          discount_amount INT           NOT NULL CONSTRAINT DF_orders_discount DEFAULT 0,
+          total_amount    INT           NOT NULL,
+          points_earned   INT           NOT NULL CONSTRAINT DF_orders_points DEFAULT 0,
+          cancel_reason   NVARCHAR(300) NULL,
+          cancelled_at    DATETIME2(0)  NULL,
+          created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_orders_created DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT CK_orders_status CHECK (status IN (N'PENDING', N'COMPLETED', N'CANCELLED')),
+          CONSTRAINT CK_orders_total CHECK (total_amount >= 0)
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.orders') AND name = N'idx_orders_branch')
+        CREATE INDEX idx_orders_branch ON dbo.orders(branch_id);
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.orders') AND name = N'idx_orders_created')
+        CREATE INDEX idx_orders_created ON dbo.orders(created_at);
 
-      CREATE TABLE dbo.order_items (
-        id       NVARCHAR(20)  NOT NULL CONSTRAINT PK_order_items PRIMARY KEY,
-        order_id NVARCHAR(20)  NOT NULL,
-        sku      NVARCHAR(20)  NULL,
-        name     NVARCHAR(200) NOT NULL,
-        quantity INT           NOT NULL,
-        price    INT           NOT NULL,
-        total    INT           NOT NULL,
-        CONSTRAINT FK_order_items_order FOREIGN KEY (order_id) REFERENCES dbo.orders(id) ON DELETE CASCADE,
-        CONSTRAINT CK_order_items_qty CHECK (quantity > 0),
-        CONSTRAINT CK_order_items_price CHECK (price >= 0),
-        CONSTRAINT CK_order_items_total CHECK (total >= 0)
-      );
-      CREATE INDEX idx_order_items_order ON dbo.order_items(order_id);
+      IF OBJECT_ID(N'dbo.order_items', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.order_items (
+          id       NVARCHAR(20)  NOT NULL CONSTRAINT PK_order_items PRIMARY KEY,
+          order_id NVARCHAR(20)  NOT NULL,
+          sku      NVARCHAR(20)  NULL,
+          name     NVARCHAR(200) NOT NULL,
+          quantity INT           NOT NULL,
+          price    INT           NOT NULL,
+          total    INT           NOT NULL,
+          CONSTRAINT FK_order_items_order FOREIGN KEY (order_id) REFERENCES dbo.orders(id) ON DELETE CASCADE,
+          CONSTRAINT CK_order_items_qty CHECK (quantity > 0),
+          CONSTRAINT CK_order_items_price CHECK (price >= 0),
+          CONSTRAINT CK_order_items_total CHECK (total >= 0)
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.order_items') AND name = N'idx_order_items_order')
+        CREATE INDEX idx_order_items_order ON dbo.order_items(order_id);
 
       ${IDEMPOTENCY_KEYS_DDL}
     `,
@@ -692,87 +782,105 @@ export const MICROSERVICE_DATABASES = [
       'idempotency_keys',
     ],
     schemaSql: `
-      CREATE TABLE dbo.loyalty_config (
-        id                 NVARCHAR(20) NOT NULL CONSTRAINT PK_loyalty_config PRIMARY KEY,
-        points_per_amount  INT          NOT NULL CONSTRAINT DF_loyalty_ppa DEFAULT 10000,
-        silver_threshold   INT          NOT NULL CONSTRAINT DF_loyalty_silver DEFAULT 100,
-        gold_threshold     INT          NOT NULL CONSTRAINT DF_loyalty_gold DEFAULT 500,
-        platinum_threshold INT          NOT NULL CONSTRAINT DF_loyalty_platinum DEFAULT 1500,
-        updated_at         DATETIME2(0) NOT NULL CONSTRAINT DF_loyalty_cfg_updated DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT CK_loyalty_ppa CHECK (points_per_amount > 0)
-      );
+      IF OBJECT_ID(N'dbo.loyalty_config', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.loyalty_config (
+          id                 NVARCHAR(20) NOT NULL CONSTRAINT PK_loyalty_config PRIMARY KEY,
+          points_per_amount  INT          NOT NULL CONSTRAINT DF_loyalty_ppa DEFAULT 10000,
+          silver_threshold   INT          NOT NULL CONSTRAINT DF_loyalty_silver DEFAULT 100,
+          gold_threshold     INT          NOT NULL CONSTRAINT DF_loyalty_gold DEFAULT 500,
+          platinum_threshold INT          NOT NULL CONSTRAINT DF_loyalty_platinum DEFAULT 1500,
+          updated_at         DATETIME2(0) NOT NULL CONSTRAINT DF_loyalty_cfg_updated DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT CK_loyalty_ppa CHECK (points_per_amount > 0)
+        );
+      END;
 
-      CREATE TABLE dbo.loyalty_customers (
-        id              NVARCHAR(40)  NOT NULL CONSTRAINT PK_loyalty_customers PRIMARY KEY,
-        phone           NVARCHAR(20)  NOT NULL CONSTRAINT UQ_loyalty_customers_phone UNIQUE,
-        full_name       NVARCHAR(100) NOT NULL,
-        email           NVARCHAR(100) NULL,
-        qr_code         NVARCHAR(60)  NOT NULL CONSTRAINT UQ_loyalty_customers_qr UNIQUE,
-        current_points  INT           NOT NULL CONSTRAINT DF_loyalty_cur_pts DEFAULT 0,
-        lifetime_points INT           NOT NULL CONSTRAINT DF_loyalty_life_pts DEFAULT 0,
-        tier            NVARCHAR(20)  NOT NULL CONSTRAINT DF_loyalty_tier DEFAULT N'MEMBER',
-        created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_cus_created DEFAULT SYSUTCDATETIME(),
-        updated_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_cus_updated DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT CK_loyalty_cur_pts CHECK (current_points >= 0),
-        CONSTRAINT CK_loyalty_life_pts CHECK (lifetime_points >= 0)
-      );
+      IF OBJECT_ID(N'dbo.loyalty_customers', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.loyalty_customers (
+          id              NVARCHAR(40)  NOT NULL CONSTRAINT PK_loyalty_customers PRIMARY KEY,
+          phone           NVARCHAR(20)  NOT NULL CONSTRAINT UQ_loyalty_customers_phone UNIQUE,
+          full_name       NVARCHAR(100) NOT NULL,
+          email           NVARCHAR(100) NULL,
+          qr_code         NVARCHAR(60)  NOT NULL CONSTRAINT UQ_loyalty_customers_qr UNIQUE,
+          current_points  INT           NOT NULL CONSTRAINT DF_loyalty_cur_pts DEFAULT 0,
+          lifetime_points INT           NOT NULL CONSTRAINT DF_loyalty_life_pts DEFAULT 0,
+          tier            NVARCHAR(20)  NOT NULL CONSTRAINT DF_loyalty_tier DEFAULT N'MEMBER',
+          created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_cus_created DEFAULT SYSUTCDATETIME(),
+          updated_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_cus_updated DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT CK_loyalty_cur_pts CHECK (current_points >= 0),
+          CONSTRAINT CK_loyalty_life_pts CHECK (lifetime_points >= 0)
+        );
+      END;
 
-      CREATE TABLE dbo.loyalty_promotions (
-        id                  NVARCHAR(40)  NOT NULL CONSTRAINT PK_loyalty_promotions PRIMARY KEY,
-        code                NVARCHAR(40)  NOT NULL CONSTRAINT UQ_loyalty_promotions_code UNIQUE,
-        name                NVARCHAR(150) NOT NULL,
-        description         NVARCHAR(500) NULL,
-        discount_type       NVARCHAR(20)  NOT NULL,
-        discount_value      INT           NOT NULL,
-        max_discount_amount INT           NULL,
-        min_order_amount    INT           NOT NULL CONSTRAINT DF_promo_min_order DEFAULT 0,
-        points_cost         INT           NOT NULL CONSTRAINT DF_promo_points_cost DEFAULT 0,
-        usage_limit         INT           NULL,
-        used_count          INT           NOT NULL CONSTRAINT DF_promo_used_count DEFAULT 0,
-        start_date          DATETIME2(0)  NOT NULL,
-        end_date            DATETIME2(0)  NOT NULL,
-        status              NVARCHAR(20)  NOT NULL CONSTRAINT DF_promo_status DEFAULT N'ACTIVE',
-        created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_promo_created DEFAULT SYSUTCDATETIME(),
-        updated_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_promo_updated DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT CK_promo_type CHECK (discount_type IN (N'FIXED', N'PERCENT')),
-        CONSTRAINT CK_promo_value CHECK (discount_value > 0),
-        CONSTRAINT CK_promo_status CHECK (status IN (N'ACTIVE', N'INACTIVE'))
-      );
+      IF OBJECT_ID(N'dbo.loyalty_promotions', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.loyalty_promotions (
+          id                  NVARCHAR(40)  NOT NULL CONSTRAINT PK_loyalty_promotions PRIMARY KEY,
+          code                NVARCHAR(40)  NOT NULL CONSTRAINT UQ_loyalty_promotions_code UNIQUE,
+          name                NVARCHAR(150) NOT NULL,
+          description         NVARCHAR(500) NULL,
+          discount_type       NVARCHAR(20)  NOT NULL,
+          discount_value      INT           NOT NULL,
+          max_discount_amount INT           NULL,
+          min_order_amount    INT           NOT NULL CONSTRAINT DF_promo_min_order DEFAULT 0,
+          points_cost         INT           NOT NULL CONSTRAINT DF_promo_points_cost DEFAULT 0,
+          usage_limit         INT           NULL,
+          used_count          INT           NOT NULL CONSTRAINT DF_promo_used_count DEFAULT 0,
+          start_date          DATETIME2(0)  NOT NULL,
+          end_date            DATETIME2(0)  NOT NULL,
+          status              NVARCHAR(20)  NOT NULL CONSTRAINT DF_promo_status DEFAULT N'ACTIVE',
+          created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_promo_created DEFAULT SYSUTCDATETIME(),
+          updated_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_promo_updated DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT CK_promo_type CHECK (discount_type IN (N'FIXED', N'PERCENT')),
+          CONSTRAINT CK_promo_value CHECK (discount_value > 0),
+          CONSTRAINT CK_promo_status CHECK (status IN (N'ACTIVE', N'INACTIVE'))
+        );
+      END;
 
-      CREATE TABLE dbo.loyalty_vouchers (
-        id                  NVARCHAR(40)  NOT NULL CONSTRAINT PK_loyalty_vouchers PRIMARY KEY,
-        code                NVARCHAR(40)  NOT NULL CONSTRAINT UQ_loyalty_vouchers_code UNIQUE,
-        customer_id         NVARCHAR(40)  NULL,
-        promotion_id        NVARCHAR(40)  NULL,
-        title               NVARCHAR(150) NOT NULL,
-        discount_type       NVARCHAR(20)  NOT NULL,
-        discount_value      INT           NOT NULL,
-        max_discount_amount INT           NULL,
-        min_order_amount    INT           NOT NULL CONSTRAINT DF_voucher_min_order DEFAULT 0,
-        status              NVARCHAR(20)  NOT NULL CONSTRAINT DF_voucher_status DEFAULT N'AVAILABLE',
-        used_order_id       NVARCHAR(40)  NULL,
-        used_at             DATETIME2(0)  NULL,
-        expires_at          DATETIME2(0)  NOT NULL,
-        created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_voucher_created DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT CK_voucher_type CHECK (discount_type IN (N'FIXED', N'PERCENT')),
-        CONSTRAINT CK_voucher_status CHECK (status IN (N'AVAILABLE', N'USED', N'EXPIRED'))
-      );
-      CREATE INDEX idx_loyalty_vouchers_customer ON dbo.loyalty_vouchers(customer_id, status);
+      IF OBJECT_ID(N'dbo.loyalty_vouchers', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.loyalty_vouchers (
+          id                  NVARCHAR(40)  NOT NULL CONSTRAINT PK_loyalty_vouchers PRIMARY KEY,
+          code                NVARCHAR(40)  NOT NULL CONSTRAINT UQ_loyalty_vouchers_code UNIQUE,
+          customer_id         NVARCHAR(40)  NULL,
+          promotion_id        NVARCHAR(40)  NULL,
+          title               NVARCHAR(150) NOT NULL,
+          discount_type       NVARCHAR(20)  NOT NULL,
+          discount_value      INT           NOT NULL,
+          max_discount_amount INT           NULL,
+          min_order_amount    INT           NOT NULL CONSTRAINT DF_voucher_min_order DEFAULT 0,
+          status              NVARCHAR(20)  NOT NULL CONSTRAINT DF_voucher_status DEFAULT N'AVAILABLE',
+          used_order_id       NVARCHAR(40)  NULL,
+          used_at             DATETIME2(0)  NULL,
+          expires_at          DATETIME2(0)  NOT NULL,
+          created_at          DATETIME2(0)  NOT NULL CONSTRAINT DF_voucher_created DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT CK_voucher_type CHECK (discount_type IN (N'FIXED', N'PERCENT')),
+          CONSTRAINT CK_voucher_status CHECK (status IN (N'AVAILABLE', N'USED', N'EXPIRED'))
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.loyalty_vouchers') AND name = N'idx_loyalty_vouchers_customer')
+        CREATE INDEX idx_loyalty_vouchers_customer ON dbo.loyalty_vouchers(customer_id, status);
 
-      CREATE TABLE dbo.loyalty_point_transactions (
-        id            NVARCHAR(40)  NOT NULL CONSTRAINT PK_loyalty_point_tx PRIMARY KEY,
-        customer_id   NVARCHAR(40)  NOT NULL,
-        order_id      NVARCHAR(40)  NULL,
-        event_id      NVARCHAR(64)  NULL,
-        type          NVARCHAR(20)  NOT NULL,
-        points        INT           NOT NULL,
-        balance_after INT           NOT NULL,
-        description   NVARCHAR(300) NULL,
-        created_at    DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_tx_created DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT CK_loyalty_tx_type CHECK (type IN (N'EARN', N'REDEEM', N'ADJUST'))
-      );
-      CREATE INDEX idx_loyalty_tx_customer ON dbo.loyalty_point_transactions(customer_id, created_at DESC);
-      CREATE UNIQUE INDEX ux_loyalty_tx_order_earn
+      IF OBJECT_ID(N'dbo.loyalty_point_transactions', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.loyalty_point_transactions (
+          id            NVARCHAR(40)  NOT NULL CONSTRAINT PK_loyalty_point_tx PRIMARY KEY,
+          customer_id   NVARCHAR(40)  NOT NULL,
+          order_id      NVARCHAR(40)  NULL,
+          event_id      NVARCHAR(64)  NULL,
+          type          NVARCHAR(20)  NOT NULL,
+          points        INT           NOT NULL,
+          balance_after INT           NOT NULL,
+          description   NVARCHAR(300) NULL,
+          created_at    DATETIME2(0)  NOT NULL CONSTRAINT DF_loyalty_tx_created DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT CK_loyalty_tx_type CHECK (type IN (N'EARN', N'REDEEM', N'ADJUST'))
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.loyalty_point_transactions') AND name = N'idx_loyalty_tx_customer')
+        CREATE INDEX idx_loyalty_tx_customer ON dbo.loyalty_point_transactions(customer_id, created_at DESC);
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.loyalty_point_transactions') AND name = N'ux_loyalty_tx_order_earn')
+        CREATE UNIQUE INDEX ux_loyalty_tx_order_earn
         ON dbo.loyalty_point_transactions(order_id, type)
         WHERE order_id IS NOT NULL AND type = N'EARN';
 
@@ -824,25 +932,43 @@ export const MICROSERVICE_DATABASES = [
     markerTable: 'invoice_sync_logs',
     dropOrder: ['invoice_sync_logs', 'idempotency_keys'],
     schemaSql: `
-      CREATE TABLE dbo.invoice_sync_logs (
-        id              NVARCHAR(40)  NOT NULL CONSTRAINT PK_invoice_sync_logs PRIMARY KEY,
-        idempotency_key NVARCHAR(64)  NULL,
-        order_id        NVARCHAR(40)  NULL,
-        trace_id        NVARCHAR(40)  NOT NULL,
-        status          NVARCHAR(20)  NOT NULL,
-        invoice_id      NVARCHAR(40)  NULL,
-        tax_code        NVARCHAR(20)  NULL,
-        total_amount    INT           NULL,
-        item_count      INT           NOT NULL CONSTRAINT DF_invoice_logs_items DEFAULT 0,
-        request_xml     NVARCHAR(MAX) NULL,
-        response_xml    NVARCHAR(MAX) NULL,
-        error_message   NVARCHAR(400) NULL,
-        retry_count     INT           NOT NULL CONSTRAINT DF_invoice_logs_retry DEFAULT 0,
-        created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_invoice_logs_created DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT CK_invoice_logs_status CHECK (status IN (N'SYNCED', N'FAILED'))
-      );
-      CREATE INDEX idx_invoice_sync_logs_created ON dbo.invoice_sync_logs(created_at DESC, id DESC);
-      CREATE INDEX idx_invoice_sync_logs_idem ON dbo.invoice_sync_logs(idempotency_key, status);
+      IF OBJECT_ID(N'dbo.invoice_sync_logs', N'U') IS NULL
+      BEGIN
+        CREATE TABLE dbo.invoice_sync_logs (
+          id              NVARCHAR(40)  NOT NULL CONSTRAINT PK_invoice_sync_logs PRIMARY KEY,
+          idempotency_key NVARCHAR(64)  NULL,
+          order_id        NVARCHAR(40)  NULL,
+          trace_id        NVARCHAR(40)  NOT NULL,
+          status          NVARCHAR(20)  NOT NULL,
+          invoice_id      NVARCHAR(40)  NULL,
+          tax_code        NVARCHAR(20)  NULL,
+          total_amount    INT           NULL,
+          item_count      INT           NOT NULL CONSTRAINT DF_invoice_logs_items DEFAULT 0,
+          request_xml     NVARCHAR(MAX) NULL,
+          response_xml    NVARCHAR(MAX) NULL,
+          error_message   NVARCHAR(400) NULL,
+          retry_count     INT           NOT NULL CONSTRAINT DF_invoice_logs_retry DEFAULT 0,
+          created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_invoice_logs_created DEFAULT SYSUTCDATETIME(),
+          CONSTRAINT CK_invoice_logs_status CHECK (status IN (N'SYNCED', N'FAILED'))
+        );
+      END;
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.invoice_sync_logs') AND name = N'idx_invoice_sync_logs_created')
+        CREATE INDEX idx_invoice_sync_logs_created ON dbo.invoice_sync_logs(created_at DESC, id DESC);
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.invoice_sync_logs') AND name = N'idx_invoice_sync_logs_idem')
+        CREATE INDEX idx_invoice_sync_logs_idem ON dbo.invoice_sync_logs(idempotency_key, status);
+      IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.invoice_sync_logs') AND name = N'ux_invoice_sync_logs_synced')
+      BEGIN
+        ;WITH dup AS (
+          SELECT id, ROW_NUMBER() OVER (PARTITION BY idempotency_key ORDER BY created_at DESC, id DESC) AS rn
+          FROM dbo.invoice_sync_logs
+          WHERE idempotency_key IS NOT NULL AND status = N'SYNCED'
+        )
+        DELETE FROM dup WHERE rn > 1;
+        IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.invoice_sync_logs') AND name = N'ux_invoice_sync_logs_synced')
+          CREATE UNIQUE INDEX ux_invoice_sync_logs_synced
+          ON dbo.invoice_sync_logs(idempotency_key)
+          WHERE idempotency_key IS NOT NULL AND status = N'SYNCED';
+      END;
 
       ${IDEMPOTENCY_KEYS_DDL}
     `,

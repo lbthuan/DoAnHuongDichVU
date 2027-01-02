@@ -151,14 +151,26 @@ export const config = {
   },
 };
 
-if (config.env === 'production') {
-  if (config.tokenSecret.length < 32 || config.tokenSecret === 'backend-dev-secret-doi-khi-chay-that') {
+export const validateProductionConfig = (cfg) => {
+  if (cfg.env !== 'production') return;
+  if (cfg.tokenSecret.length < 32 || cfg.tokenSecret === 'backend-dev-secret-doi-khi-chay-that') {
     throw new Error('Production requires a unique TOKEN_SECRET of at least 32 characters.');
   }
-  if (!config.corsOrigin) throw new Error('Production requires an explicit CORS_ORIGIN.');
-  if (config.invoiceProvider !== 'mock') {
+  if (
+    !cfg.internalServiceKey ||
+    cfg.internalServiceKey.length < 24 ||
+    cfg.internalServiceKey === 'soa-internal-dev-key-2026'
+  ) {
+    throw new Error('Production requires a unique INTERNAL_SERVICE_KEY of at least 24 characters.');
+  }
+  if (!cfg.corsOrigin) throw new Error('Production requires an explicit CORS_ORIGIN.');
+  if (cfg.invoiceProvider !== 'mock') {
     throw new Error('Only INVOICE_PROVIDER=mock is supported (no real e-invoice provider is configured).');
   }
+};
+
+if (config.env === 'production') {
+  validateProductionConfig(config);
 } else if (config.tokenSecret === 'backend-dev-secret-doi-khi-chay-that') {
   console.warn('[backend] TOKEN_SECRET đang dùng giá trị phát triển; hãy thay khi triển khai.');
 }

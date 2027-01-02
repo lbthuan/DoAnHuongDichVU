@@ -86,7 +86,8 @@ export const listStoreOnDutyV1 = async (db, auth, storeId) => {
 
 /** GET /internal/staff/on-duty/count?storeId=... — đếm thu ngân đang trực theo BR-ID-03. */
 export const countOnDutyV1 = async (db, storeId) => {
-  const id = asText(storeId);
+  const raw = asText(storeId);
+  const id = raw && raw.toUpperCase() !== 'ALL' ? raw : '';
   const where = [
     "role = 'CASHIER'",
     'logout_at IS NULL',

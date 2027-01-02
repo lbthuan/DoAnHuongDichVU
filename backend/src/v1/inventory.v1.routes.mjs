@@ -190,10 +190,15 @@ export const registerInventoryV1Routes = (router) => {
           : auth.branchId
             ? [auth.branchId]
             : [];
-        if (requestedStore && !assigned.includes(requestedStore)) {
+        if (requestedStore && requestedStore.toUpperCase() !== 'ALL' && !assigned.includes(requestedStore)) {
           throw forbidden('Bạn không có quyền truy cập tồn kho của chi nhánh khác.');
         }
-        storeId = requestedStore || auth.branchId;
+        storeId =
+          requestedStore && requestedStore.toUpperCase() !== 'ALL'
+            ? requestedStore
+            : auth.branchId;
+      } else if (storeId && storeId.toUpperCase() === 'ALL') {
+        storeId = null;
       }
 
       const page = clampPage(query.page);
@@ -655,7 +660,8 @@ export const registerInventoryV1Routes = (router) => {
   router.get(
     '/internal/inventories/alerts/count',
     async ({ db, query }) => {
-      const storeId = asText(query.storeId || query.branchId);
+      const rawStoreId = asText(query.storeId || query.branchId);
+      const storeId = rawStoreId && rawStoreId.toUpperCase() !== 'ALL' ? rawStoreId : '';
       if (isSeparatedSoaDb(db, 'StoreCatalogDB')) {
         const [invRows, productsMap] = await Promise.all([
           storeId

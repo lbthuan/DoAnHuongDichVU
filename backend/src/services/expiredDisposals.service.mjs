@@ -8,6 +8,7 @@ import {
   saveDisposalDraft,
 } from '../repositories/expiredDisposalDrafts.repository.mjs';
 import { notifyBranchMembersAndAdmins } from '../repositories/notifications.repository.mjs';
+import { vnTodayDateString } from '../db/rows.mjs';
 import { newId } from '../utils/ids.mjs';
 import {
   consumeInventoryLot,
@@ -95,7 +96,7 @@ export const create = async (db, auth, body) => {
   const evidence = validateEvidence(body.evidence);
   const note = asText(body.note).slice(0, 500) || null;
 
-  return withTransaction(async (tx) => {
+  const result = await withTransaction(async (tx) => {
     await assertCanWrite(tx, auth, branchId);
     const inventory = await findInventoryBySku(tx, branchId, sku);
     if (!inventory) throw notFound(`Không tìm thấy sản phẩm ${sku} trong kho chi nhánh.`);
@@ -128,7 +129,7 @@ export const create = async (db, auth, body) => {
         throw new AppError(409, 'LOT_STOCK_CHANGED', 'Số lượng lô vừa thay đổi; vui lòng tải lại và thử lại.');
       }
     } else {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = vnTodayDateString();
       const lots = await listExpiryLots(tx, { branchId, sku, status: 'ALL' });
       const ordered = [...lots].sort((left, right) => {
         const leftExpired = left.expiryDate && left.expiryDate < today ? 0 : 1;
@@ -141,8 +142,8 @@ export const create = async (db, auth, body) => {
         if (remaining <= 0) break;
         const take = Math.min(remaining, current.remainingQuantity);
         if (take <= 0) continue;
-        const result = await consumeInventoryLot(tx, current.id, take);
-        if (result.changes === 1) remaining -= take;
+        const res = await consumeInventoryLot(tx, current.id, take);
+        if (res.changes === 1) remaining -= take;
       }
       // Phần tồn không thuộc lô nào (tồn cũ) vẫn được trừ ở bước dưới.
     }
@@ -164,26 +165,38 @@ export const create = async (db, auth, body) => {
       createdByUserId: auth.id, createdByName: auth.name,
     });
     await insertDisposalEvidence(tx, id, evidence);
-    await notifyBranchMembersAndAdmins(tx, branchId, {
-      type: 'EXPIRED_DISPOSAL',
-      title: 'Đã ghi nhận hủy hàng hết hạn',
-      message: `${auth.name} đã hủy ${quantity} ${inventory.unit} ${inventory.name}${expiryDate ? ` (hạn ${expiryDate})` : ''} tại ${branchName}. Phiếu ${code}.`,
-      targetPath: '/(tabs)/inventory',
-      entityType: 'EXPIRED_DISPOSAL',
-      entityId: id,
-      idempotencyKey: `expired-disposal:${id}:CREATED`,
-    });
+
     return {
-      data: {
-        id, code, branchId, branchName, lotId: lot?.id ?? null, sku,
-        productName: inventory.name, quantity, unit: inventory.unit,
-        ...(expiryDate ? { expiryDate } : {}),
-        reason: 'EXPIRED', ...(note ? { note } : {}), createdByUserId: auth.id,
-        createdByName: auth.name, evidenceCount: evidence.length,
+      response: {
+        data: {
+          id, code, branchId, branchName, lotId: lot?.id ?? null, sku,
+          productName: inventory.name, quantity, unit: inventory.unit,
+          ...(expiryDate ? { expiryDate } : {}),
+          reason: 'EXPIRED', ...(note ? { note } : {}), createdByUserId: auth.id,
+          createdByName: auth.name, evidenceCount: evidence.length,
+        },
+        message: `Đã ghi nhận phiếu ${code}, trừ ${quantity} ${inventory.unit} khỏi tồn kho.`,
       },
-      message: `Đã ghi nhận phiếu ${code}, trừ ${quantity} ${inventory.unit} khỏi tồn kho.`,
+      notification: {
+        type: 'EXPIRED_DISPOSAL',
+        title: 'Đã ghi nhận hủy hàng hết hạn',
+        message: `${auth.name} đã hủy ${quantity} ${inventory.unit} ${inventory.name}${expiryDate ? ` (hạn ${expiryDate})` : ''} tại ${branchName}. Phiếu ${code}.`,
+        targetPath: '/(tabs)/inventory',
+        entityType: 'EXPIRED_DISPOSAL',
+        entityId: id,
+        idempotencyKey: `expired-disposal:${id}:CREATED`,
+      },
     };
   });
+
+  // Gửi thông báo sau khi transaction đã commit (best-effort, không rollback nghiệp vụ kho).
+  try {
+    await notifyBranchMembersAndAdmins(db, branchId, result.notification);
+  } catch (error) {
+    console.warn('[expired-disposals] Không gửi được thông báo hủy hàng:', error.message);
+  }
+
+  return result.response;
 };
 
 /** Nháp phiếu hủy hàng: lưu theo tài khoản, còn sau khi đăng xuất. */

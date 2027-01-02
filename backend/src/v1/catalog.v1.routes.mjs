@@ -14,6 +14,7 @@ import {
 import { AppError, badRequest, conflict, forbidden, hasFields, notFound } from '../utils/errors.mjs';
 import { getProductImage, setPrice } from '../services/inventory.service.mjs';
 import { callInternalService } from './httpClient.mjs';
+import { isDedicatedOwnerDb } from './crossServiceLookup.mjs';
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
 const clampPage = (v) => {
@@ -358,7 +359,7 @@ export const PRODUCT_RELATED_QUERIES = [
 
 /** Đếm dữ liệu đang tham chiếu tới sản phẩm (tồn kho, đơn, phiếu kho...). */
 export const countProductRelatedData = async (db, sku) => {
-  if (db?.databaseName === 'StoreCatalogDB') {
+  if (isDedicatedOwnerDb(db, 'catalog')) {
     const qs = `?sku=${encodeURIComponent(sku)}`;
     const [invUsage, ordUsage] = await Promise.all([
       callInternalService({ service: 'inventory', method: 'GET', path: `/internal/inventories/product-usage${qs}`, caller: 'catalog-service' }),
@@ -621,6 +622,68 @@ export const registerCatalogV1Routes = (router) => {
           appearanceDescription: row.appearance_description ?? null,
         })),
       };
+    },
+    { internal: true }
+  );
+
+  // INTERNAL: POST /internal/products — Inventory Service tạo sản phẩm mới khi nhập kho (legacy purchase-receipts)
+  router.post(
+    '/internal/products',
+    async ({ db, req }) => {
+      const body = await readJsonBody(req);
+      const sku = asText(body.sku);
+      if (!sku) throw badRequest('Thiếu mã SKU sản phẩm.');
+
+      const existing = await db.get(`${PRODUCT_V1_SELECT} WHERE sku = ?`, sku);
+      if (existing) {
+        return { data: mapProductV1(existing), reused: true };
+      }
+
+      const barcode = asText(body.barcode);
+      if (barcode) {
+        const duplicated = await db.get('SELECT sku FROM products WHERE barcode = ?', barcode);
+        if (duplicated) {
+          throw conflict(
+            'BARCODE_ALREADY_EXISTS',
+            `Mã vạch "${barcode}" đã được dùng cho sản phẩm ${duplicated.sku}.`,
+            { barcode: 'Mã vạch đã tồn tại' }
+          );
+        }
+      }
+
+      const name = asText(body.name);
+      if (!name) throw badRequest('Thiếu tên sản phẩm.');
+      const categoryName = asText(body.category) || 'Khác';
+      const unit = asText(body.unit) || 'cái';
+      const rawPrice = Number(body.price ?? 0);
+      if (!Number.isFinite(rawPrice) || rawPrice < 0) {
+        throw badRequest('Giá bán không hợp lệ.');
+      }
+      const rawCost = body.costPrice === undefined || body.costPrice === null ? null : Number(body.costPrice);
+      if (rawCost !== null && (!Number.isFinite(rawCost) || rawCost < 0)) {
+        throw badRequest('Giá nhập không hợp lệ.');
+      }
+      const rawMin = body.minThreshold === undefined || body.minThreshold === null ? 10 : Number(body.minThreshold);
+
+      const category = await findOrCreateCategory(db, categoryName);
+      await insertProduct(db, {
+        sku,
+        name,
+        category: category.name,
+        categoryId: category.id,
+        unit,
+        price: Math.round(rawPrice),
+        costPrice: rawCost === null ? null : Math.round(rawCost),
+        barcode: barcode || null,
+        capacityWeight: asText(body.capacityWeight) || null,
+        appearanceDescription: asText(body.appearanceDescription) || null,
+        imageMimeType: asText(body.imageMimeType) || null,
+        imageBase64: typeof body.imageBase64 === 'string' && body.imageBase64 ? body.imageBase64 : null,
+        minThreshold: Number.isInteger(rawMin) && rawMin >= 0 ? rawMin : 10,
+      });
+
+      const created = await db.get(`${PRODUCT_V1_SELECT} WHERE sku = ?`, sku);
+      return { data: mapProductV1(created), status: 201 };
     },
     { internal: true }
   );

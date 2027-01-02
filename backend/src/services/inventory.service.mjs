@@ -34,6 +34,12 @@ import { findOrCreateCategory } from '../repositories/categories.repository.mjs'
 import { newId } from '../utils/ids.mjs';
 import { addInventoryLot, adjustReceiptLot } from '../repositories/expiredDisposals.repository.mjs';
 import { notifyBranchMembers } from '../repositories/notifications.repository.mjs';
+import { vnTodayDateString } from '../db/rows.mjs';
+import { callInternalService } from '../v1/httpClient.mjs';
+import {
+  fetchInternalProductsList,
+  isSeparatedSoaDb,
+} from '../v1/crossServiceLookup.mjs';
 
 const asText = (value) => (typeof value === 'string' ? value.trim() : '');
 const asInt = (value) => {
@@ -195,34 +201,47 @@ export const setPrice = async (db, auth, sku, body) => {
  * phiếu IMPORT ở trạng thái RECEIVED — tất cả trong một transaction.
  */
 export const purchaseReceipt = async (db, auth, body) => {
-  const created = await withTransaction(async (tx) => {
-    const code = asText(body.code);
-    if (!code) throw badRequest('Thiếu mã phiếu nhập.', { code: 'Bắt buộc' });
-    if (await transferCodeExists(tx, code)) {
-      throw new AppError(
-        409,
-        'CODE_ALREADY_EXISTS',
-        'Mã phiếu này đã tồn tại, vui lòng tạo mã khác.'
-      );
-    }
+  const separatedCatalog = isSeparatedSoaDb(db, 'catalog');
+  const preloadedProducts = separatedCatalog ? await fetchInternalProductsList() : null;
+  const productsBySku = preloadedProducts
+    ? new Map(preloadedProducts.map((p) => [p.sku, p]))
+    : null;
+  const productsByBarcode = preloadedProducts
+    ? new Map(preloadedProducts.filter((p) => p.barcode).map((p) => [p.barcode, p]))
+    : null;
 
-    const branchId = asText(body.branchId);
-    if (!branchId) throw badRequest('Thiếu chi nhánh nhận hàng.', { branchId: 'Bắt buộc' });
-    await assertCanWrite(tx, auth, branchId);
+  const code = asText(body.code);
+  if (!code) throw badRequest('Thiếu mã phiếu nhập.', { code: 'Bắt buộc' });
+  if (separatedCatalog && (await transferCodeExists(db, code))) {
+    throw new AppError(
+      409,
+      'CODE_ALREADY_EXISTS',
+      'Mã phiếu này đã tồn tại, vui lòng tạo mã khác.'
+    );
+  }
 
-    const rawLines = Array.isArray(body.lines) ? body.lines : [];
-    if (rawLines.length === 0) {
-      throw badRequest('Phiếu nhập phải có ít nhất một mặt hàng.', { lines: 'Không được rỗng' });
-    }
+  const branchId = asText(body.branchId);
+  if (!branchId) throw badRequest('Thiếu chi nhánh nhận hàng.', { branchId: 'Bắt buộc' });
+  if (separatedCatalog) {
+    await assertCanWrite(db, auth, branchId);
+  }
 
-    const branches = await listBranches(tx);
-    const rawProducts = Array.isArray(body.newProducts) ? body.newProducts : [];
-    // Tạo sản phẩm mới khi nhập hàng chỉ cần quyền nhập hàng; giá bán do hệ thống tính.
-    if (rawProducts.length > 0 && !(await hasPermission(tx, auth, 'import'))) {
-      throw forbidden('Cần quyền nhập hàng để tạo sản phẩm mới.');
-    }
+  const rawLines = Array.isArray(body.lines) ? body.lines : [];
+  if (separatedCatalog && rawLines.length === 0) {
+    throw badRequest('Phiếu nhập phải có ít nhất một mặt hàng.', { lines: 'Không được rỗng' });
+  }
 
-    const newProducts = [];
+  const branches = separatedCatalog ? await listBranches(db) : null;
+  const rawProducts = Array.isArray(body.newProducts) ? body.newProducts : [];
+  if (separatedCatalog && rawProducts.length > 0 && !(await hasPermission(db, auth, 'import'))) {
+    throw forbidden('Cần quyền nhập hàng để tạo sản phẩm mới.');
+  }
+
+  const pendingCostUpdates = [];
+  const preparedNewProducts = [];
+  const preparedLines = [];
+
+  if (separatedCatalog) {
     for (const [index, raw] of rawProducts.entries()) {
       const sku = asText(raw?.sku);
       const name = asText(raw?.name);
@@ -231,9 +250,7 @@ export const purchaseReceipt = async (db, auth, body) => {
           [`newProducts.${index}`]: 'Thiếu SKU hoặc tên',
         });
       }
-      if (await findProduct(tx, sku)) {
-        // SKU đã có trong danh mục (thường do app gợi ý mã trùng): nhập vào sản phẩm
-        // đã có thay vì chặn cả phiếu.
+      if (productsBySku.has(sku)) {
         console.warn(`[inventory] SKU ${sku} đã tồn tại, nhập vào sản phẩm cũ.`);
         continue;
       }
@@ -244,13 +261,10 @@ export const purchaseReceipt = async (db, auth, body) => {
         });
       }
       const barcode = typeof raw?.barcode === 'string' ? raw.barcode : '';
-      if (barcode) {
-        const duplicated = await tx.get('SELECT sku FROM products WHERE barcode = ?', barcode);
-        if (duplicated) {
-          throw new AppError(409, 'BARCODE_ALREADY_EXISTS', 'Mã vạch này đã được dùng.', {
-            [`newProducts.${index}.barcode`]: 'Mã vạch đã tồn tại',
-          });
-        }
+      if (barcode && productsByBarcode.has(barcode)) {
+        throw new AppError(409, 'BARCODE_ALREADY_EXISTS', 'Mã vạch này đã được dùng.', {
+          [`newProducts.${index}.barcode`]: 'Mã vạch đã tồn tại',
+        });
       }
       const capacityWeight = asText(raw?.capacityWeight);
       if (capacityWeight.length > 80) {
@@ -276,7 +290,7 @@ export const purchaseReceipt = async (db, auth, body) => {
           [`newProducts.${index}.imageMimeType`]: 'Chỉ hỗ trợ JPEG, PNG hoặc WebP',
         });
       }
-      newProducts.push({
+      preparedNewProducts.push({
         sku,
         name,
         category: asText(raw?.category) || 'Khác',
@@ -290,18 +304,18 @@ export const purchaseReceipt = async (db, auth, body) => {
       });
     }
 
-    const newSkus = new Set(newProducts.map((product) => product.sku));
-    if (newSkus.size !== newProducts.length) {
+    const newSkus = new Set(preparedNewProducts.map((product) => product.sku));
+    if (newSkus.size !== preparedNewProducts.length) {
       throw new AppError(409, 'SKU_ALREADY_EXISTS', 'Danh sách sản phẩm mới bị trùng SKU.');
     }
 
-    const lines = [];
+    const today = vnTodayDateString();
     for (const [index, raw] of rawLines.entries()) {
       const sku = asText(raw?.sku);
       if (!sku) {
         throw badRequest('Dòng nhập hàng thiếu mã SKU.', { [`lines.${index}.sku`]: 'Bắt buộc' });
       }
-      if (!newSkus.has(sku) && !(await findProduct(tx, sku))) {
+      if (!newSkus.has(sku) && !productsBySku.has(sku)) {
         throw badRequest(`Mã SKU ${sku} chưa tồn tại trong hệ thống.`, {
           [`lines.${index}.sku`]: 'SKU không tồn tại',
         });
@@ -321,7 +335,6 @@ export const purchaseReceipt = async (db, auth, body) => {
       const expiryDate = asText(raw?.expiryDate) || null;
       if (expiryDate) {
         const parsedExpiry = new Date(`${expiryDate}T00:00:00Z`);
-        const today = new Date().toISOString().slice(0, 10);
         if (
           !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate) ||
           Number.isNaN(parsedExpiry.getTime()) ||
@@ -339,7 +352,7 @@ export const purchaseReceipt = async (db, auth, body) => {
           [`lines.${index}.branchId`]: 'Phải trùng branchId của phiếu',
         });
       }
-      lines.push({
+      preparedLines.push({
         sku,
         quantity,
         importPrice: Math.round(rawImportPrice),
@@ -347,23 +360,196 @@ export const purchaseReceipt = async (db, auth, body) => {
       });
     }
 
-    // ---- Ghi dữ liệu (đã validate xong) ----
-    for (const product of newProducts) {
-      const purchaseLine = lines.find((line) => line.sku === product.sku);
+    // Tạo sản phẩm mới ở Catalog Service trước khi mở transaction trên StoreInventoryDB.
+    for (const product of preparedNewProducts) {
+      const purchaseLine = preparedLines.find((line) => line.sku === product.sku);
       if (!purchaseLine) {
         throw badRequest(`Sản phẩm mới ${product.sku} cần có dòng giá nhập.`, {
           [`newProducts.${product.sku}`]: 'Cần có trong lines',
         });
       }
-      const categoryRow = await findOrCreateCategory(tx, product.category);
-      await insertProduct(tx, {
-        ...product,
-        category: categoryRow.name,
-        categoryId: categoryRow.id,
-        costPrice: purchaseLine.importPrice,
+      await callInternalService({
+        service: 'catalog',
+        method: 'POST',
+        path: '/internal/products',
+        body: { ...product, costPrice: purchaseLine.importPrice },
+        caller: db?.databaseName || 'inventory-service',
       });
+    }
+  }
+
+  const created = await withTransaction(async (tx) => {
+    if (!separatedCatalog) {
+      if (await transferCodeExists(tx, code)) {
+        throw new AppError(
+          409,
+          'CODE_ALREADY_EXISTS',
+          'Mã phiếu này đã tồn tại, vui lòng tạo mã khác.'
+        );
+      }
+
+      await assertCanWrite(tx, auth, branchId);
+
+      if (rawLines.length === 0) {
+        throw badRequest('Phiếu nhập phải có ít nhất một mặt hàng.', { lines: 'Không được rỗng' });
+      }
+    }
+
+    const txBranches = separatedCatalog ? branches : await listBranches(tx);
+    let newProducts = preparedNewProducts;
+    let lines = preparedLines;
+
+    if (!separatedCatalog) {
+      // Tạo sản phẩm mới khi nhập hàng chỉ cần quyền nhập hàng; giá bán do hệ thống tính.
+      if (rawProducts.length > 0 && !(await hasPermission(tx, auth, 'import'))) {
+        throw forbidden('Cần quyền nhập hàng để tạo sản phẩm mới.');
+      }
+
+      newProducts = [];
+      for (const [index, raw] of rawProducts.entries()) {
+        const sku = asText(raw?.sku);
+        const name = asText(raw?.name);
+        if (!sku || !name) {
+          throw badRequest('Sản phẩm mới cần có mã SKU và tên.', {
+            [`newProducts.${index}`]: 'Thiếu SKU hoặc tên',
+          });
+        }
+        if (await findProduct(tx, sku)) {
+          // SKU đã có trong danh mục (thường do app gợi ý mã trùng): nhập vào sản phẩm
+          // đã có thay vì chặn cả phiếu.
+          console.warn(`[inventory] SKU ${sku} đã tồn tại, nhập vào sản phẩm cũ.`);
+          continue;
+        }
+        const price = Number(raw?.price ?? 0);
+        if (!Number.isFinite(price) || price < 0) {
+          throw badRequest('Giá bán của sản phẩm mới không hợp lệ.', {
+            [`newProducts.${index}.price`]: 'Phải là số >= 0',
+          });
+        }
+        const barcode = typeof raw?.barcode === 'string' ? raw.barcode : '';
+        if (barcode) {
+          const duplicated = await tx.get('SELECT sku FROM products WHERE barcode = ?', barcode);
+          if (duplicated) {
+            throw new AppError(409, 'BARCODE_ALREADY_EXISTS', 'Mã vạch này đã được dùng.', {
+              [`newProducts.${index}.barcode`]: 'Mã vạch đã tồn tại',
+            });
+          }
+        }
+        const capacityWeight = asText(raw?.capacityWeight);
+        if (capacityWeight.length > 80) {
+          throw badRequest('Dung tích hoặc khối lượng tối đa 80 ký tự.', {
+            [`newProducts.${index}.capacityWeight`]: 'Tối đa 80 ký tự',
+          });
+        }
+        const appearanceDescription = asText(raw?.appearanceDescription);
+        if (appearanceDescription.length > 300) {
+          throw badRequest('Mô tả ngoại hình tối đa 300 ký tự.', {
+            [`newProducts.${index}.appearanceDescription`]: 'Tối đa 300 ký tự',
+          });
+        }
+        const imageBase64 = typeof raw?.imageBase64 === 'string' ? raw.imageBase64 : '';
+        const imageMimeType = typeof raw?.imageMimeType === 'string' ? raw.imageMimeType : '';
+        if (imageBase64.length > 12_000_000) {
+          throw badRequest('Ảnh sản phẩm quá lớn.', {
+            [`newProducts.${index}.imageBase64`]: 'Ảnh phải nhỏ hơn 9 MB',
+          });
+        }
+        if (imageBase64 && !['image/jpeg', 'image/png', 'image/webp'].includes(imageMimeType)) {
+          throw badRequest('Định dạng ảnh sản phẩm không được hỗ trợ.', {
+            [`newProducts.${index}.imageMimeType`]: 'Chỉ hỗ trợ JPEG, PNG hoặc WebP',
+          });
+        }
+        newProducts.push({
+          sku,
+          name,
+          category: asText(raw?.category) || 'Khác',
+          unit: asText(raw?.unit) || 'cái',
+          price: Math.round(price),
+          ...(barcode ? { barcode } : {}),
+          ...(capacityWeight ? { capacityWeight } : {}),
+          ...(appearanceDescription ? { appearanceDescription } : {}),
+          ...(imageBase64 ? { imageBase64, imageMimeType } : {}),
+          minThreshold: 10,
+        });
+      }
+
+      const newSkus = new Set(newProducts.map((product) => product.sku));
+      if (newSkus.size !== newProducts.length) {
+        throw new AppError(409, 'SKU_ALREADY_EXISTS', 'Danh sách sản phẩm mới bị trùng SKU.');
+      }
+
+      const today = vnTodayDateString();
+      lines = [];
+      for (const [index, raw] of rawLines.entries()) {
+        const sku = asText(raw?.sku);
+        if (!sku) {
+          throw badRequest('Dòng nhập hàng thiếu mã SKU.', { [`lines.${index}.sku`]: 'Bắt buộc' });
+        }
+        if (!newSkus.has(sku) && !(await findProduct(tx, sku))) {
+          throw badRequest(`Mã SKU ${sku} chưa tồn tại trong hệ thống.`, {
+            [`lines.${index}.sku`]: 'SKU không tồn tại',
+          });
+        }
+        const quantity = asInt(raw?.quantity);
+        if (!Number.isFinite(quantity) || quantity <= 0) {
+          throw badRequest('Số lượng nhập phải lớn hơn 0.', {
+            [`lines.${index}.quantity`]: 'Phải > 0',
+          });
+        }
+        const rawImportPrice = Number(raw?.importPrice);
+        if (!Number.isFinite(rawImportPrice) || rawImportPrice < 1) {
+          throw badRequest('Giá nhập phải lớn hơn 0.', {
+            [`lines.${index}.importPrice`]: 'Phải > 0',
+          });
+        }
+        const expiryDate = asText(raw?.expiryDate) || null;
+        if (expiryDate) {
+          const parsedExpiry = new Date(`${expiryDate}T00:00:00Z`);
+          if (
+            !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate) ||
+            Number.isNaN(parsedExpiry.getTime()) ||
+            parsedExpiry.toISOString().slice(0, 10) !== expiryDate ||
+            expiryDate < today
+          ) {
+            throw badRequest('Ngày hết hạn phải là ngày hợp lệ từ hôm nay trở đi.', {
+              [`lines.${index}.expiryDate`]: 'Nhập ngày YYYY-MM-DD hợp lệ',
+            });
+          }
+        }
+        const lineBranchId = asText(raw?.branchId);
+        if (lineBranchId && lineBranchId !== branchId) {
+          throw badRequest('Chi nhánh của dòng hàng khác chi nhánh phiếu.', {
+            [`lines.${index}.branchId`]: 'Phải trùng branchId của phiếu',
+          });
+        }
+        lines.push({
+          sku,
+          quantity,
+          importPrice: Math.round(rawImportPrice),
+          expiryDate,
+        });
+      }
+    }
+
+    // ---- Ghi dữ liệu (đã validate xong) ----
+    for (const product of newProducts) {
+      if (!separatedCatalog) {
+        const purchaseLine = lines.find((line) => line.sku === product.sku);
+        if (!purchaseLine) {
+          throw badRequest(`Sản phẩm mới ${product.sku} cần có dòng giá nhập.`, {
+            [`newProducts.${product.sku}`]: 'Cần có trong lines',
+          });
+        }
+        const categoryRow = await findOrCreateCategory(tx, product.category);
+        await insertProduct(tx, {
+          ...product,
+          category: categoryRow.name,
+          categoryId: categoryRow.id,
+          costPrice: purchaseLine.importPrice,
+        });
+      }
       // Tạo sẵn dòng tồn 0 ở mọi chi nhánh để chuyển kho về sau không lỗi.
-      for (const branch of branches) {
+      for (const branch of txBranches) {
         await createInventoryRow(tx, { branchId: branch.id, sku: product.sku, quantity: 0 });
       }
     }
@@ -371,7 +557,11 @@ export const purchaseReceipt = async (db, auth, body) => {
     const items = [];
     for (const line of lines) {
       const row = await addStock(tx, { branchId, sku: line.sku, quantity: line.quantity });
-      await updateProductCostPrice(tx, line.sku, line.importPrice);
+      if (separatedCatalog) {
+        pendingCostUpdates.push({ sku: line.sku, costPrice: line.importPrice });
+      } else {
+        await updateProductCostPrice(tx, line.sku, line.importPrice);
+      }
       items.push({
         itemId: row.id,
         itemName: row.name,
@@ -425,7 +615,7 @@ export const purchaseReceipt = async (db, auth, body) => {
       },
       notify: {
         branchId,
-        branchName: branches.find((branch) => branch.id === branchId)?.name ?? 'chi nhánh',
+        branchName: txBranches.find((branch) => branch.id === branchId)?.name ?? 'chi nhánh',
         code,
         lineCount: lines.length,
         totalQuantity: lines.reduce((sum, line) => sum + line.quantity, 0),
@@ -433,6 +623,15 @@ export const purchaseReceipt = async (db, auth, body) => {
       },
     };
   });
+
+  // Đồng bộ giá nhập sang Catalog Service sau khi transaction đã commit (chế độ 6 DB).
+  for (const update of pendingCostUpdates) {
+    try {
+      await updateProductCostPrice(db, update.sku, update.costPrice);
+    } catch (error) {
+      console.warn(`[inventory] Không đồng bộ được giá nhập ${update.sku}:`, error.message);
+    }
+  }
 
   // Thông báo sau khi transaction đã commit: nhân viên chi nhánh nhận hàng và Admin.
   try {
@@ -457,8 +656,11 @@ export const purchaseReceipt = async (db, auth, body) => {
  * hàng, cập nhật số lượng + giá nhập, rồi điều chỉnh tồn kho theo *chênh lệch*
  * so với lần lưu trước để tồn kho luôn khớp lần cập nhật cuối.
  */
-export const updatePurchaseReceipt = async (db, auth, receiptId, body) =>
-  withTransaction(async (tx) => {
+export const updatePurchaseReceipt = async (db, auth, receiptId, body) => {
+  const separatedCatalog = isSeparatedSoaDb(db, 'catalog');
+  const pendingCostUpdates = [];
+
+  const result = await withTransaction(async (tx) => {
     const note = await getTransfer(tx, asText(receiptId));
     if (!note) throw notFound('Không tìm thấy phiếu nhập.');
     if (note.type !== 'IMPORT') {
@@ -554,8 +756,8 @@ export const updatePurchaseReceipt = async (db, auth, receiptId, body) =>
           quantity: delta,
         });
       } else if (delta < 0) {
-        const result = await subtractStock(tx, change.itemId, -delta);
-        if (result.changes !== 1) {
+        const subResult = await subtractStock(tx, change.itemId, -delta);
+        if (subResult.changes !== 1) {
           throw new AppError(
             409,
             'INSUFFICIENT_STOCK',
@@ -574,7 +776,11 @@ export const updatePurchaseReceipt = async (db, auth, receiptId, body) =>
         throw new AppError(409, 'RECEIPT_LOT_STOCK_CHANGED', `Không thể điều chỉnh lô tồn của "${change.name}" vì số lượng đã được sử dụng hoặc chuyển đi.`);
       }
       if (change.importPrice !== undefined && change.importPrice !== null) {
-        await updateProductCostPrice(tx, change.sku, change.importPrice);
+        if (separatedCatalog) {
+          pendingCostUpdates.push({ sku: change.sku, costPrice: change.importPrice });
+        } else {
+          await updateProductCostPrice(tx, change.sku, change.importPrice);
+        }
       }
     }
 
@@ -601,3 +807,14 @@ export const updatePurchaseReceipt = async (db, auth, receiptId, body) =>
       message: `Đã cập nhật phiếu nhập ${note.code} và điều chỉnh tồn kho`,
     };
   });
+
+  for (const update of pendingCostUpdates) {
+    try {
+      await updateProductCostPrice(db, update.sku, update.costPrice);
+    } catch (error) {
+      console.warn(`[inventory] Không đồng bộ được giá nhập ${update.sku}:`, error.message);
+    }
+  }
+
+  return result;
+};

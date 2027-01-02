@@ -10,12 +10,12 @@ export const listExpiringImportLines = async (db, daysAhead) => {
       db.all(
         `SELECT lot.id AS batch_line_id, lot.sku, lot.expiry_date,
            st.code AS receipt_code, lot.branch_id,
-           DATEDIFF(day, CAST(SYSUTCDATETIME() AS date), lot.expiry_date) AS days_remaining
+           DATEDIFF(day, CAST(DATEADD(HOUR, 7, SYSUTCDATETIME()) AS date), lot.expiry_date) AS days_remaining
          FROM inventory_lots lot
          LEFT JOIN stock_transfers st ON st.id = lot.source_transfer_id
          WHERE lot.expiry_date IS NOT NULL AND lot.remaining_quantity > 0
-           AND lot.expiry_date >= CAST(SYSUTCDATETIME() AS date)
-           AND lot.expiry_date <= DATEADD(day, ?, CAST(SYSUTCDATETIME() AS date))`,
+           AND lot.expiry_date >= CAST(DATEADD(HOUR, 7, SYSUTCDATETIME()) AS date)
+           AND lot.expiry_date <= DATEADD(day, ?, CAST(DATEADD(HOUR, 7, SYSUTCDATETIME()) AS date))`,
         daysAhead
       ),
       fetchInternalProductsMap(),
@@ -41,14 +41,14 @@ export const listExpiringImportLines = async (db, daysAhead) => {
   return db.all(
     `SELECT lot.id AS batch_line_id, p.name AS item_name, lot.expiry_date,
        st.code AS receipt_code, lot.branch_id, b.name AS branch_name,
-       DATEDIFF(day, CAST(SYSUTCDATETIME() AS date), lot.expiry_date) AS days_remaining
+       DATEDIFF(day, CAST(DATEADD(HOUR, 7, SYSUTCDATETIME()) AS date), lot.expiry_date) AS days_remaining
      FROM inventory_lots lot
      JOIN products p ON p.sku = lot.sku
      JOIN branches b ON b.id = lot.branch_id
      LEFT JOIN stock_transfers st ON st.id = lot.source_transfer_id
      WHERE lot.expiry_date IS NOT NULL AND lot.remaining_quantity > 0
-       AND lot.expiry_date >= CAST(SYSUTCDATETIME() AS date)
-       AND lot.expiry_date <= DATEADD(day, ?, CAST(SYSUTCDATETIME() AS date))
+       AND lot.expiry_date >= CAST(DATEADD(HOUR, 7, SYSUTCDATETIME()) AS date)
+       AND lot.expiry_date <= DATEADD(day, ?, CAST(DATEADD(HOUR, 7, SYSUTCDATETIME()) AS date))
      ORDER BY lot.expiry_date, b.name, p.name`,
     daysAhead
   );

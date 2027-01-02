@@ -29,6 +29,20 @@ export const ensureInvoiceLogsSchema = async (pool) => {
       CREATE INDEX idx_invoice_sync_logs_created ON dbo.invoice_sync_logs(created_at DESC, id DESC);
     IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.invoice_sync_logs') AND name = N'idx_invoice_sync_logs_idem')
       CREATE INDEX idx_invoice_sync_logs_idem ON dbo.invoice_sync_logs(idempotency_key, status);
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.invoice_sync_logs') AND name = N'ux_invoice_sync_logs_synced')
+    BEGIN
+      ;WITH dup AS (
+        SELECT id,
+               ROW_NUMBER() OVER (PARTITION BY idempotency_key ORDER BY created_at DESC, id DESC) AS rn
+        FROM dbo.invoice_sync_logs
+        WHERE idempotency_key IS NOT NULL AND status = N'SYNCED'
+      )
+      DELETE FROM dup WHERE rn > 1;
+
+      CREATE UNIQUE INDEX ux_invoice_sync_logs_synced
+        ON dbo.invoice_sync_logs(idempotency_key)
+        WHERE idempotency_key IS NOT NULL AND status = N'SYNCED';
+    END;
 
     IF OBJECT_ID(N'dbo.idempotency_keys', N'U') IS NULL
     BEGIN

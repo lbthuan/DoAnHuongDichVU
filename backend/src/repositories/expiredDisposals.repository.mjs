@@ -4,10 +4,7 @@ import {
   fetchInternalStoresMap,
   isSeparatedSoaDb,
 } from '../v1/crossServiceLookup.mjs';
-
-const dateOnly = (value) => value instanceof Date
-  ? `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
-  : String(value).slice(0, 10);
+import { formatSqlDateOnly as dateOnly } from '../db/rows.mjs';
 
 const mapLot = (row) => ({
   id: row.id,
@@ -46,8 +43,8 @@ export const listExpiryLots = async (db, { branchId, sku, status = 'ALL' }) => {
   const params = [];
   if (branchId) { conditions.push('lot.branch_id = ?'); params.push(branchId); }
   if (sku) { conditions.push('lot.sku = ?'); params.push(sku); }
-  if (status === 'EXPIRED') conditions.push('lot.expiry_date < CAST(SYSUTCDATETIME() AS date)');
-  else if (status === 'UPCOMING') conditions.push('lot.expiry_date >= CAST(SYSUTCDATETIME() AS date)');
+  if (status === 'EXPIRED') conditions.push('lot.expiry_date < CAST(DATEADD(HOUR, 7, SYSUTCDATETIME()) AS date)');
+  else if (status === 'UPCOMING') conditions.push('lot.expiry_date >= CAST(DATEADD(HOUR, 7, SYSUTCDATETIME()) AS date)');
   else if (status !== 'ALL') throw new Error('Unsupported expiry lot status');
   if (isSeparatedSoaDb(db, 'StoreCatalogDB') || isSeparatedSoaDb(db, 'StoreIdentityDB')) {
     const [rawRows, productsMap, storesMap] = await Promise.all([
@@ -138,7 +135,7 @@ export const addInventoryLot = (db, { id = newId('lot'), branchId, sku, sourceTr
 export const decrementInventoryLot = (db, lotId, quantity) =>
   db.run(
     `UPDATE inventory_lots SET remaining_quantity = remaining_quantity - ?
-     WHERE id = ? AND remaining_quantity >= ? AND expiry_date < CAST(SYSUTCDATETIME() AS date)`,
+     WHERE id = ? AND remaining_quantity >= ? AND expiry_date < CAST(DATEADD(HOUR, 7, SYSUTCDATETIME()) AS date)`,
     quantity, lotId, quantity
   );
 
@@ -152,7 +149,7 @@ export const consumeInventoryLot = (db, lotId, quantity) =>
 
 export const isExpiryDatePastToday = async (db, expiryDate) => {
   const row = await db.get(
-    'SELECT CASE WHEN ? < CAST(SYSUTCDATETIME() AS date) THEN 1 ELSE 0 END AS is_expired',
+    'SELECT CASE WHEN ? < CAST(DATEADD(HOUR, 7, SYSUTCDATETIME()) AS date) THEN 1 ELSE 0 END AS is_expired',
     expiryDate
   );
   return !!row?.is_expired;

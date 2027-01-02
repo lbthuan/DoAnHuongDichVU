@@ -7,12 +7,50 @@
  * - Khi `db === null` (Report Service stateless) hoặc `db.databaseName` là tên 1 trong 6 DB riêng
  *   và khác `ownerDbName`: gọi HTTP nội bộ qua `callInternalService`.
  */
+import { config } from '../config.mjs';
 import { callInternalService } from './httpClient.mjs';
 
-export const isSeparatedSoaDb = (db, ownerDbName = '') => {
+const OWNER_ALIAS_MAP = {
+  identity: { envKey: 'IDENTITY_DB_NAME', service: 'identity' },
+  storeidentitydb: { envKey: 'IDENTITY_DB_NAME', service: 'identity' },
+  catalog: { envKey: 'CATALOG_DB_NAME', service: 'catalog' },
+  storecatalogdb: { envKey: 'CATALOG_DB_NAME', service: 'catalog' },
+  inventory: { envKey: 'INVENTORY_DB_NAME', service: 'inventory' },
+  storeinventorydb: { envKey: 'INVENTORY_DB_NAME', service: 'inventory' },
+  order: { envKey: 'ORDER_DB_NAME', service: 'order' },
+  storeorderdb: { envKey: 'ORDER_DB_NAME', service: 'order' },
+  loyalty: { envKey: 'LOYALTY_DB_NAME', service: 'loyalty' },
+  storeloyaltydb: { envKey: 'LOYALTY_DB_NAME', service: 'loyalty' },
+  integration: { envKey: 'INTEGRATION_DB_NAME', service: 'integration' },
+  storeintegrationdb: { envKey: 'INTEGRATION_DB_NAME', service: 'integration' },
+};
+
+export const resolveOwnerDbName = (owner = '') => {
+  const raw = typeof owner === 'string' ? owner.trim() : '';
+  if (!raw) return '';
+  const mapped = OWNER_ALIAS_MAP[raw.toLowerCase()];
+  if (!mapped) return raw;
+  const fromEnv = process.env[mapped.envKey];
+  if (typeof fromEnv === 'string' && fromEnv.trim() !== '') {
+    return fromEnv.trim();
+  }
+  return config.serviceDatabases?.[mapped.service] || raw;
+};
+
+export const isDedicatedOwnerDb = (db, owner = '') => {
+  if (!db) return false;
+  const dbName = typeof db.databaseName === 'string' ? db.databaseName.trim() : '';
+  if (!dbName || dbName === 'StoreApp') return false;
+  const ownerDbName = resolveOwnerDbName(owner);
+  if (!ownerDbName) return false;
+  return dbName === ownerDbName;
+};
+
+export const isSeparatedSoaDb = (db, owner = '') => {
   if (!db) return true;
   const dbName = typeof db.databaseName === 'string' ? db.databaseName.trim() : '';
   if (!dbName || dbName === 'StoreApp') return false;
+  const ownerDbName = resolveOwnerDbName(owner);
   if (!ownerDbName) return true;
   return dbName !== ownerDbName;
 };

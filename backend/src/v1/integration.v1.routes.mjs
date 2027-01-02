@@ -538,6 +538,31 @@ export const sendSoapHttpRequest = ({
   });
 };
 
+/** Nhận diện URL trỏ về chính endpoint /soap/invoice của Integration Service (hoặc Gateway). */
+export const isSelfSoapEndpoint = (url) => {
+  try {
+    const parsed = new URL(String(url ?? ''));
+    const normalizedPath = parsed.pathname.replace(/\/+$/, '');
+    if (normalizedPath !== '/soap/invoice') return false;
+    const hostname = parsed.hostname.toLowerCase();
+    const selfHosts = new Set([
+      '127.0.0.1',
+      'localhost',
+      '::1',
+      '[::1]',
+      '0.0.0.0',
+      'integration-service',
+      'api-gateway',
+      String(config.serviceHosts?.integration ?? '').toLowerCase(),
+    ]);
+    if (!selfHosts.has(hostname)) return false;
+    const port = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80;
+    return port === Number(config.servicePorts.integration) || port === Number(config.gatewayPort);
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Xử lý sự kiện `order.completed` từ RabbitMQ (hoặc internal fallback):
  * - Đóng gói XML InvoiceRequest (mục 5.2).
@@ -593,19 +618,60 @@ export const processIntegrationOrderCompleted = async (db, event = {}, options =
   let logId = existingFailed?.id ?? null;
 
   const upsertSyncLog = async (entry) => {
+    if (entry.status === 'SYNCED' && entry.idempotencyKey) {
+      const existingSynced = await db.get(
+        `SELECT id, invoice_id, tax_code, retry_count FROM invoice_sync_logs
+         WHERE idempotency_key = ? AND status = ? ORDER BY created_at DESC`,
+        entry.idempotencyKey,
+        'SYNCED'
+      );
+      if (existingSynced?.id && existingSynced.id !== logId) {
+        const previousFailedId = logId;
+        logId = existingSynced.id;
+        await db.run(
+          `UPDATE invoice_sync_logs SET retry_count = ?, error_message = NULL WHERE id = ?`,
+          entry.retryCount,
+          existingSynced.id
+        );
+        if (previousFailedId) {
+          await db.run('DELETE FROM invoice_sync_logs WHERE id = ?', previousFailedId).catch(() => {});
+        }
+        return logId;
+      }
+    }
+
     if (logId) {
       await updateLog(db, logId, entry);
       return logId;
     }
-    logId = newId('inv');
-    await insertLog(db, { id: logId, ...entry });
-    return logId;
+
+    const newLogId = newId('inv');
+    try {
+      await insertLog(db, { id: newLogId, ...entry });
+      logId = newLogId;
+      return logId;
+    } catch (err) {
+      if (entry.status === 'SYNCED' && (err?.number === 2601 || err?.number === 2627)) {
+        const winner = await db.get(
+          `SELECT id FROM invoice_sync_logs
+           WHERE idempotency_key = ? AND status = ? ORDER BY created_at DESC`,
+          entry.idempotencyKey,
+          'SYNCED'
+        );
+        if (winner?.id) {
+          logId = winner.id;
+          return logId;
+        }
+      }
+      throw err;
+    }
   };
 
   const defaultLocalSoapUrl = `http://127.0.0.1:${config.servicePorts.integration}/soap/invoice`;
   const soapUrl = options.soapUrl ?? (config.invoiceSoapUrl || defaultLocalSoapUrl);
   const isDefaultLocalEndpoint =
-    options.isDefaultLocalEndpoint ?? (!options.soapUrl && !config.invoiceSoapUrl);
+    options.isDefaultLocalEndpoint ??
+    ((!options.soapUrl && !config.invoiceSoapUrl) || isSelfSoapEndpoint(soapUrl));
   const maxRetries = options.maxRetries ?? config.invoiceMaxRetries;
   const baseDelayMs = options.baseDelayMs ?? config.invoiceRetryBaseDelayMs;
   const timeoutMs = options.timeoutMs ?? config.invoiceSoapTimeoutMs;

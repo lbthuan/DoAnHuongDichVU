@@ -6,13 +6,22 @@ import { config } from '../../src/config.mjs';
 import { registerServiceRoutes } from '../../src/routes/index.mjs';
 import { startService } from '../../src/runtime.mjs';
 import { scanExpiringInventory } from '../../src/services/expiryNotifications.service.mjs';
+import { purgeExpiredIdempotencyKeys } from '../../src/v1/idempotency.mjs';
+
+const IDEMPOTENCY_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 
 await startService({
   name: 'inventory',
   port: config.servicePorts.inventory,
   registerRoutes: (router) => registerServiceRoutes(router, 'inventory'),
-  // Quét hàng sắp hết hạn mỗi 24 giờ (thông báo cảnh báo cho quản lý chi nhánh).
-  onStart: (db) => {
+  // Quét hàng sắp hết hạn mỗi 24 giờ và dọn idempotency_keys quá hạn mỗi 1 giờ.
+  onStart: async (db) => {
+    await purgeExpiredIdempotencyKeys(db).catch(() => {});
+    const cleanupTimer = setInterval(() => {
+      purgeExpiredIdempotencyKeys(db).catch(() => {});
+    }, IDEMPOTENCY_CLEANUP_INTERVAL_MS);
+    cleanupTimer.unref?.();
+
     const run = async () => {
       try {
         const result = await scanExpiringInventory(db);
@@ -32,6 +41,7 @@ await startService({
     return () => {
       clearTimeout(initialTimer);
       clearInterval(timer);
+      clearInterval(cleanupTimer);
     };
   },
 });

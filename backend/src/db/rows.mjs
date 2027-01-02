@@ -139,19 +139,25 @@ export const mapOrder = (row, items) => ({
   items,
 });
 
+/** Định dạng cột SQL DATE (useUTC: true -> 00:00:00Z) thành YYYY-MM-DD bằng UTC getters. */
+export const formatSqlDateOnly = (value) =>
+  value instanceof Date
+    ? `${value.getUTCFullYear()}-${String(value.getUTCMonth() + 1).padStart(2, '0')}-${String(value.getUTCDate()).padStart(2, '0')}`
+    : String(value).slice(0, 10);
+
+/** Ngày hiện tại YYYY-MM-DD theo giờ Việt Nam (UTC+7). */
+export const vnTodayDateString = (now = new Date()) => {
+  const shifted = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
+};
+
 export const mapTransferItem = (row) => ({
   itemId: row.item_id,
   itemName: row.item_name,
   quantity: row.quantity,
   unit: row.unit,
   ...(row.import_price != null ? { importPrice: row.import_price } : {}),
-  ...(row.expiry_date
-    ? {
-        expiryDate: row.expiry_date instanceof Date
-          ? `${row.expiry_date.getFullYear()}-${String(row.expiry_date.getMonth() + 1).padStart(2, '0')}-${String(row.expiry_date.getDate()).padStart(2, '0')}`
-          : String(row.expiry_date).slice(0, 10),
-      }
-    : {}),
+  ...(row.expiry_date ? { expiryDate: formatSqlDateOnly(row.expiry_date) } : {}),
 });
 
 export const mapShortageLine = (row) => ({

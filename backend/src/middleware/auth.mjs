@@ -62,7 +62,7 @@ export const authenticate = async (db, req) => {
   const payload = token ? verifyToken(token) : null;
   if (!payload) throw unauthorized();
 
-  if (isSeparatedSoaDb(db, 'StoreIdentityDB')) {
+  if (isSeparatedSoaDb(db, 'identity')) {
     return callInternalService({
       service: 'identity',
       method: 'GET',
@@ -122,8 +122,11 @@ export const hasPermission = async (db, auth, permission) => {
     return false;
   }
   if (!auth.staffId) return false;
-  if (auth.permissions && typeof auth.permissions === 'object' && permission in auth.permissions) {
+  if (auth.permissions && typeof auth.permissions === 'object') {
     return !!auth.permissions[permission];
+  }
+  if (!db || isSeparatedSoaDb(db, 'identity')) {
+    return false;
   }
   const row = await db.get(
     'SELECT enabled FROM staff_permissions WHERE staff_id = ? AND permission = ?',
