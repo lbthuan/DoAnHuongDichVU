@@ -4,13 +4,29 @@
  *   - POST /internal/inventories/deduct    (FR-IV-06a, BR-IV-01: trừ kho đồng bộ chống âm, Idempotency-Key)
  *   - POST /internal/inventories/restock   (FR-IV-06b, UC-05b: hoàn kho đồng bộ khi hủy đơn, Idempotency-Key)
  *
+ * Bổ sung v1 cho nghiệp vụ kho còn legacy-only (GĐ4, 2026-12-18):
+ *   - POST /api/v1/inventories/transfers/:id/report-shortage | /cancel
+ *   - GET  /api/v1/inventories/expiry-lots
+ *   - GET/POST /api/v1/inventories/expired-disposals, GET .../:id/evidence
+ *   - GET/PUT/DELETE /api/v1/inventories/expired-disposal-drafts
+ *   - GET/PUT/DELETE /api/v1/inventories/purchase-drafts
+ *
  * Tuyệt đối không sửa các route /api/inventory/* của Mobile App.
  */
 import { withTransaction } from '../db/connection.mjs';
 import { readJsonBody } from '../http/respond.mjs';
-import { isSystemAdmin } from '../middleware/auth.mjs';
-import { AppError, badRequest, forbidden } from '../utils/errors.mjs';
+import { canAccessBranch, effectiveBranchId, isSystemAdmin } from '../middleware/auth.mjs';
+import { AppError, badRequest, forbidden, notFound } from '../utils/errors.mjs';
 import { executeIdempotent, requireIdempotencyKey } from './idempotency.mjs';
+import * as transfersService from '../services/transfers.service.mjs';
+import * as auditsService from '../services/audits.service.mjs';
+import * as inventoryService from '../services/inventory.service.mjs';
+import * as expiredDisposalsService from '../services/expiredDisposals.service.mjs';
+import * as purchaseDraftsService from '../services/purchaseDrafts.service.mjs';
+
+const MAX_IMPORT_BODY_BYTES = 15 * 1024 * 1024;
+const MAX_DISPOSAL_BODY_BYTES = 75 * 1024 * 1024;
+const MAX_PURCHASE_DRAFT_BODY_BYTES = 15 * 1024 * 1024;
 
 const asText = (v) => (typeof v === 'string' ? v.trim() : '');
 const clampPage = (v) => {
@@ -21,6 +37,99 @@ const clampSize = (v, fallback = 50) => {
   const n = Math.floor(Number(v));
   if (!Number.isFinite(n) || n < 1) return fallback;
   return Math.min(n, 100);
+};
+
+/** Cảnh báo tồn thấp (M13): Manager chỉ xem được chi nhánh mình, Admin xem mọi chi nhánh. */
+export const resolveAlertStoreId = (auth, requestedStore) =>
+  effectiveBranchId(auth, asText(requestedStore) || null);
+
+export const mapAlertRow = (row) => {
+  const quantity = Number(row.quantity ?? 0);
+  const minQuantity = Number(row.min_threshold ?? 0);
+  return {
+    inventoryId: row.id,
+    storeId: row.branch_id,
+    storeName: row.store_name ?? null,
+    productId: row.sku,
+    sku: row.sku,
+    name: row.name,
+    category: row.category,
+    unit: row.unit,
+    barcode: row.barcode ?? null,
+    quantity,
+    minQuantity,
+    shortageQuantity: Math.max(minQuantity - quantity, 0),
+    updatedAt: row.updated_at,
+  };
+};
+
+export const listInventoryAlerts = async (db, auth, query = {}) => {
+  const storeId = resolveAlertStoreId(auth, query.storeId);
+  const page = clampPage(query.page);
+  const size = clampSize(query.size, 50);
+  const where = ['i.quantity <= p.min_threshold'];
+  const params = [];
+  if (storeId) {
+    where.push('i.branch_id = ?');
+    params.push(storeId);
+  }
+  const clause = `WHERE ${where.join(' AND ')}`;
+
+  const countRow = await db.get(
+    `SELECT COUNT(*) AS total
+     FROM inventory i
+     JOIN products p ON p.sku = i.sku
+     ${clause}`,
+    ...params
+  );
+  const total = countRow?.total ?? 0;
+
+  const rows = await db.all(
+    `SELECT i.id, i.branch_id, b.name AS store_name, i.sku, i.quantity, i.updated_at,
+            p.name, p.category, p.unit, p.barcode, p.min_threshold
+     FROM inventory i
+     JOIN products p ON p.sku = i.sku
+     LEFT JOIN branches b ON b.id = i.branch_id
+     ${clause}
+     ORDER BY (p.min_threshold - i.quantity) DESC, i.sku
+     OFFSET ${(page - 1) * size} ROWS FETCH NEXT ${size} ROWS ONLY`,
+    ...params
+  );
+
+  return { data: rows.map(mapAlertRow), meta: { page, size, total } };
+};
+
+/** Danh sách phiếu nhập (type IMPORT) — bọc transfers.service.list. */
+export const listImportsV1 = (db, auth, query = {}) =>
+  transfersService.list(db, auth, {
+    ...query,
+    type: 'IMPORT',
+    branchId: asText(query.storeId) || asText(query.branchId) || undefined,
+  });
+
+/** Chi tiết phiếu nhập — chỉ trả phiếu IMPORT; phiếu chuyển kho → 404. */
+export const getImportV1 = async (db, auth, importId) => {
+  const note = await transfersService.getById(db, auth, importId);
+  if (note.data.type !== 'IMPORT') {
+    throw notFound('Không tìm thấy phiếu nhập.');
+  }
+  return note;
+};
+
+/**
+ * Xác nhận phiếu nhập đã nhận hàng. Luồng hiện tại tạo phiếu IMPORT ở trạng thái
+ * RECEIVED ngay khi lưu (đã cộng tồn kho), nên thao tác này idempotent: không
+ * cộng tồn lần hai; phiếu không phải RECEIVED → 409.
+ */
+export const confirmImportV1 = async (db, auth, importId) => {
+  const note = await getImportV1(db, auth, importId);
+  if (!canAccessBranch(auth, note.data.toBranchId)) {
+    throw forbidden('Bạn chỉ xác nhận được phiếu nhập của chi nhánh mình.');
+  }
+  if (note.data.status !== 'RECEIVED') {
+    throw new AppError(409, 'IMPORT_NOT_RECEIVED', 'Phiếu nhập chưa ở trạng thái đã nhận hàng.');
+  }
+  return { data: note.data, message: 'Phiếu nhập đã được xác nhận.' };
 };
 
 export const registerInventoryV1Routes = (router) => {
@@ -110,7 +219,235 @@ export const registerInventoryV1Routes = (router) => {
     { permission: null }
   );
 
-  // 2. INTERNAL: POST /internal/inventories/deduct (FR-IV-06a, BR-IV-01)
+  // 2. GET /api/v1/inventories/alerts (M13: cảnh báo tồn thấp, Manager chỉ chi nhánh mình)
+  router.get(
+    '/api/v1/inventories/alerts',
+    async ({ db, auth, query }) => listInventoryAlerts(db, auth, query),
+    { permission: 'inventory' }
+  );
+
+  // 3. GET /api/v1/inventories/transfers (M12: danh sách phiếu chuyển kho)
+  router.get(
+    '/api/v1/inventories/transfers',
+    async ({ db, auth, query }) =>
+      transfersService.list(db, auth, {
+        ...query,
+        branchId: asText(query.storeId) || asText(query.branchId) || undefined,
+      }),
+    { permission: 'inventory' }
+  );
+
+  // 4. POST /api/v1/inventories/transfers/:id/approve (M12: duyệt, trừ kho nguồn)
+  router.post(
+    '/api/v1/inventories/transfers/:id/approve',
+    ({ db, auth, params }) => transfersService.approve(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 5. POST /api/v1/inventories/transfers/:id/reject (M12: từ chối kèm lý do, không trừ kho)
+  router.post(
+    '/api/v1/inventories/transfers/:id/reject',
+    async ({ db, auth, params, req }) =>
+      transfersService.reject(db, auth, params.id, await readJsonBody(req)),
+    { permission: 'inventory' }
+  );
+
+  // 5b. GET /api/v1/inventories/transfers/:id (chi tiết phiếu chuyển kho)
+  router.get(
+    '/api/v1/inventories/transfers/:id',
+    ({ db, auth, params }) => transfersService.getById(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 5c. POST /api/v1/inventories/transfers/:id/receive (nhận hàng, chỉ phiếu APPROVED)
+  router.post(
+    '/api/v1/inventories/transfers/:id/receive',
+    ({ db, auth, params }) => transfersService.receive(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 5d. POST /api/v1/inventories/transfers (tạo phiếu chuyển kho, luôn PENDING)
+  router.post(
+    '/api/v1/inventories/transfers',
+    async ({ db, auth, req }) =>
+      transfersService.create(db, auth, await readJsonBody(req)),
+    { permission: 'inventory' }
+  );
+
+  // 5e. GET /api/v1/inventories/imports (danh sách phiếu nhập, chỉ type IMPORT)
+  router.get(
+    '/api/v1/inventories/imports',
+    async ({ db, auth, query }) => listImportsV1(db, auth, query),
+    { permission: 'import' }
+  );
+
+  // 5f. GET /api/v1/inventories/imports/:id (chi tiết phiếu nhập)
+  router.get(
+    '/api/v1/inventories/imports/:id',
+    async ({ db, auth, params }) => getImportV1(db, auth, params.id),
+    { permission: 'import' }
+  );
+
+  // 5g. POST /api/v1/inventories/imports (tạo phiếu nhập, cộng tồn kho ngay)
+  router.post(
+    '/api/v1/inventories/imports',
+    async ({ db, auth, req }) =>
+      inventoryService.purchaseReceipt(
+        db,
+        auth,
+        await readJsonBody(req, MAX_IMPORT_BODY_BYTES)
+      ),
+    { permission: 'import' }
+  );
+
+  // 5h. POST /api/v1/inventories/imports/:id/confirm (xác nhận phiếu nhập, idempotent)
+  router.post(
+    '/api/v1/inventories/imports/:id/confirm',
+    async ({ db, auth, params }) => confirmImportV1(db, auth, params.id),
+    { permission: 'import' }
+  );
+
+  // 5i. POST /api/v1/inventories/transfers/:id/report-shortage (báo thiếu khi nhận)
+  router.post(
+    '/api/v1/inventories/transfers/:id/report-shortage',
+    async ({ db, auth, params, req }) =>
+      transfersService.reportShortage(db, auth, params.id, await readJsonBody(req)),
+    { permission: 'inventory' }
+  );
+
+  // 5j. POST /api/v1/inventories/transfers/:id/cancel (huỷ phiếu chưa xử lý)
+  router.post(
+    '/api/v1/inventories/transfers/:id/cancel',
+    ({ db, auth, params }) => transfersService.cancel(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 5k. GET /api/v1/inventories/expiry-lots (lô sắp hết hạn)
+  router.get(
+    '/api/v1/inventories/expiry-lots',
+    ({ db, auth, query }) => expiredDisposalsService.expiryLots(db, auth, query),
+    { permission: 'inventory' }
+  );
+
+  // 5l. GET /api/v1/inventories/expired-disposals (danh sách phiếu huỷ hàng hết hạn)
+  router.get(
+    '/api/v1/inventories/expired-disposals',
+    ({ db, auth, query }) => expiredDisposalsService.list(db, auth, query),
+    { permission: 'inventory' }
+  );
+
+  // 5m. POST /api/v1/inventories/expired-disposals (tạo phiếu huỷ hàng hết hạn)
+  router.post(
+    '/api/v1/inventories/expired-disposals',
+    async ({ db, auth, req }) =>
+      expiredDisposalsService.create(
+        db,
+        auth,
+        await readJsonBody(req, MAX_DISPOSAL_BODY_BYTES)
+      ),
+    { permission: 'inventory' }
+  );
+
+  // 5n. GET /api/v1/inventories/expired-disposals/:id/evidence (chứng từ phiếu huỷ)
+  router.get(
+    '/api/v1/inventories/expired-disposals/:id/evidence',
+    ({ db, auth, params }) => expiredDisposalsService.evidence(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 5o. GET /api/v1/inventories/expired-disposal-drafts (nháp huỷ hàng hết hạn)
+  router.get(
+    '/api/v1/inventories/expired-disposal-drafts',
+    ({ db, auth }) => expiredDisposalsService.listDrafts(db, auth),
+    { permission: 'inventory' }
+  );
+
+  // 5p. PUT /api/v1/inventories/expired-disposal-drafts/:id (lưu nháp huỷ hàng)
+  router.put(
+    '/api/v1/inventories/expired-disposal-drafts/:id',
+    async ({ db, auth, params, req }) =>
+      expiredDisposalsService.saveDraft(db, auth, params.id, await readJsonBody(req)),
+    { permission: 'inventory' }
+  );
+
+  // 5q. DELETE /api/v1/inventories/expired-disposal-drafts/:id (xoá nháp huỷ hàng)
+  router.delete(
+    '/api/v1/inventories/expired-disposal-drafts/:id',
+    ({ db, auth, params }) => expiredDisposalsService.removeDraft(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 5r. GET /api/v1/inventories/purchase-drafts (nháp phiếu nhập)
+  router.get(
+    '/api/v1/inventories/purchase-drafts',
+    ({ db, auth }) => purchaseDraftsService.list(db, auth),
+    { permission: 'import' }
+  );
+
+  // 5s. PUT /api/v1/inventories/purchase-drafts/:id (lưu nháp phiếu nhập)
+  router.put(
+    '/api/v1/inventories/purchase-drafts/:id',
+    async ({ db, auth, params, req }) =>
+      purchaseDraftsService.save(
+        db,
+        auth,
+        params.id,
+        await readJsonBody(req, MAX_PURCHASE_DRAFT_BODY_BYTES)
+      ),
+    { permission: 'import' }
+  );
+
+  // 5t. DELETE /api/v1/inventories/purchase-drafts/:id (xoá nháp phiếu nhập)
+  router.delete(
+    '/api/v1/inventories/purchase-drafts/:id',
+    ({ db, auth, params }) => purchaseDraftsService.remove(db, auth, params.id),
+    { permission: 'import' }
+  );
+
+  // 6. GET /api/v1/inventories/audits (M9: danh sách phiếu kiểm kê)
+  router.get(
+    '/api/v1/inventories/audits',
+    async ({ db, auth, query }) => auditsService.list(db, auth, query),
+    { permission: 'inventory' }
+  );
+
+  // 7. GET /api/v1/inventories/audits/:id (M9: chi tiết phiếu kiểm kê)
+  router.get(
+    '/api/v1/inventories/audits/:id',
+    async ({ db, auth, params }) => auditsService.getById(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 8. POST /api/v1/inventories/audits (M9: tạo phiếu, chụp tồn hệ thống)
+  router.post(
+    '/api/v1/inventories/audits',
+    async ({ db, auth, req }) => auditsService.create(db, auth, await readJsonBody(req)),
+    { permission: 'inventory' }
+  );
+
+  // 9. PATCH /api/v1/inventories/audits/:id (M9: nhập số đếm thực tế)
+  router.patch(
+    '/api/v1/inventories/audits/:id',
+    async ({ db, auth, params, req }) =>
+      auditsService.updateCount(db, auth, params.id, await readJsonBody(req)),
+    { permission: 'inventory' }
+  );
+
+  // 10. POST /api/v1/inventories/audits/:id/close (M10: chốt phiếu, điều chỉnh tồn kho)
+  router.post(
+    '/api/v1/inventories/audits/:id/close',
+    async ({ db, auth, params }) => auditsService.close(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 11. POST /api/v1/inventories/audits/:id/cancel (M9: huỷ phiếu chưa chốt)
+  router.post(
+    '/api/v1/inventories/audits/:id/cancel',
+    async ({ db, auth, params }) => auditsService.cancel(db, auth, params.id),
+    { permission: 'inventory' }
+  );
+
+  // 12. INTERNAL: POST /internal/inventories/deduct (FR-IV-06a, BR-IV-01)
   router.post(
     '/internal/inventories/deduct',
     async ({ db, req }) => {
@@ -195,7 +532,7 @@ export const registerInventoryV1Routes = (router) => {
     { internal: true }
   );
 
-  // 3. INTERNAL: POST /internal/inventories/restock (FR-IV-06b, UC-05b)
+  // 4. INTERNAL: POST /internal/inventories/restock (FR-IV-06b, UC-05b)
   router.post(
     '/internal/inventories/restock',
     async ({ db, req }) => {

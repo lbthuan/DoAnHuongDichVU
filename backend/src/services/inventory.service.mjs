@@ -12,6 +12,7 @@ import {
   findInventoryById,
   findProductByBarcode,
   findProductImageBySku,
+  findProductStatusByBarcode,
   findProduct,
   insertProduct,
   listBranches,
@@ -29,6 +30,7 @@ import {
   updateTransfer,
 } from '../repositories/transfers.repository.mjs';
 import { deleteDraftsByCode } from '../repositories/purchaseDrafts.repository.mjs';
+import { findOrCreateCategory } from '../repositories/categories.repository.mjs';
 import { newId } from '../utils/ids.mjs';
 import { addInventoryLot, adjustReceiptLot } from '../repositories/expiredDisposals.repository.mjs';
 import { notifyBranchMembers } from '../repositories/notifications.repository.mjs';
@@ -52,7 +54,17 @@ export const findByBarcode = async (db, _auth, barcode) => {
   if (typeof barcode !== 'string' || barcode.length === 0) {
     throw badRequest('Mã vạch không hợp lệ.');
   }
-  return { data: await findProductByBarcode(db, barcode) };
+  const product = await findProductByBarcode(db, barcode);
+  if (!product) return { data: null };
+  const status = await findProductStatusByBarcode(db, barcode);
+  if (status && status !== 'ACTIVE') {
+    throw new AppError(
+      409,
+      'PRODUCT_INACTIVE',
+      `Sản phẩm "${product.name}" đã ngừng kinh doanh, không thể bán.`
+    );
+  }
+  return { data: product };
 };
 
 export const getProductImage = async (db, _auth, sku) => ({
@@ -110,9 +122,12 @@ export const editProduct = async (db, auth, sku, body) => {
     throw badRequest('Định dạng ảnh chỉ hỗ trợ JPEG, PNG hoặc WebP.');
   }
 
+  const categoryRow = await findOrCreateCategory(db, category);
+
   const changed = await updateProductDetails(db, normalizedSku, {
     name,
-    category,
+    category: categoryRow.name,
+    categoryId: categoryRow.id,
     unit,
     barcode,
     capacityWeight,
@@ -340,7 +355,13 @@ export const purchaseReceipt = async (db, auth, body) => {
           [`newProducts.${product.sku}`]: 'Cần có trong lines',
         });
       }
-      await insertProduct(tx, { ...product, costPrice: purchaseLine.importPrice });
+      const categoryRow = await findOrCreateCategory(tx, product.category);
+      await insertProduct(tx, {
+        ...product,
+        category: categoryRow.name,
+        categoryId: categoryRow.id,
+        costPrice: purchaseLine.importPrice,
+      });
       // Tạo sẵn dòng tồn 0 ở mọi chi nhánh để chuyển kho về sau không lỗi.
       for (const branch of branches) {
         await createInventoryRow(tx, { branchId: branch.id, sku: product.sku, quantity: 0 });

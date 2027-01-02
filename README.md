@@ -221,8 +221,9 @@ khớp; app dùng `/api/...`.
 
 **Mã lỗi thường gặp**: `400 VALIDATION_ERROR`, `401 UNAUTHORIZED` / `INVALID_CREDENTIALS`,
 `403 FORBIDDEN`, `404 NOT_FOUND`, `409` xung đột nghiệp vụ (mã phiếu trùng, đơn đã huỷ…),
-`429 LOGIN_RATE_LIMITED` (5 lần sai / 15 phút), `501 PASSWORD_RESET_UNAVAILABLE`,
-`500 INTERNAL_ERROR`.
+`429 LOGIN_RATE_LIMITED` (5 lần sai / 15 phút), `500 INTERNAL_ERROR`.
+`POST /api/staff/:id/reset-password` (và `/api/v1/users/:id/reset-password`) trả mật khẩu tạm
+ngẫu nhiên 8 ký tự trong trường `temporaryPassword` — chỉ hiện một lần.
 
 | Nhóm | Endpoint |
 |---|---|
@@ -237,6 +238,11 @@ khớp; app dùng `/api/...`.
 | Thông báo | `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `PATCH /api/notifications/read-all`, `DELETE /api/notifications` (body `ids`) |
 
 Hợp đồng chi tiết: `backend/BACKEND_API_SPEC.md` và `backend/docs/expired-disposals-api.md`.
+
+**SOAP hoá đơn điện tử (giả lập)**: `GET /soap/invoice?wsdl`, `POST /soap/invoice` (nhận XML
+`InvoiceRequest`, trả `InvoiceResponse` hoặc `soap:Fault`), log ở `GET /api/v1/integrations/invoices/logs`
+(Admin). File XML mẫu (đơn hợp lệ, đơn lỗi) nằm ở `backend/docs/soap-samples/`; hướng dẫn và câu lệnh
+`curl`: `backend/docs/soap-invoice-api.md`.
 
 ## Cơ sở dữ liệu
 

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:inv="http://chainstore.local/soap/invoice">
+  <soapenv:Header/>
+  <soapenv:Body>
+    <inv:InvoiceRequest>
+      <inv:idempotencyKey>demo_valid_20261218_0001</inv:idempotencyKey>
+      <inv:orderId>ORD-20261218-0001</inv:orderId>
+      <inv:totalAmount>255000</inv:totalAmount>
+      <inv:items>
+        <inv:item>
+          <inv:sku>SP-001</inv:sku>
+          <inv:quantity>2</inv:quantity>
+          <inv:price>100000</inv:price>
+        </inv:item>
+        <inv:item>
+          <inv:sku>SP-002</inv:sku>
+          <inv:quantity>1</inv:quantity>
+          <inv:price>55000</inv:price>
+        </inv:item>
+      </inv:items>
+    </inv:InvoiceRequest>
+  </soapenv:Body>
+</soapenv:Envelope>

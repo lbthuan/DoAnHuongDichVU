@@ -10,21 +10,34 @@ SET ANSI_NULLS ON;
 GO
 
 -- Xoá theo thứ tự phụ thuộc (chạy lại được nhiều lần)
+DROP TABLE IF EXISTS dbo.invoice_sync_logs;
 DROP VIEW IF EXISTS dbo.inventory_detail;
 DROP TABLE IF EXISTS dbo.expired_disposal_evidence;
 DROP TABLE IF EXISTS dbo.expired_disposals;
+DROP TABLE IF EXISTS dbo.expired_disposal_drafts;
+DROP TABLE IF EXISTS dbo.stock_audit_items;
+DROP TABLE IF EXISTS dbo.stock_audits;
 DROP TABLE IF EXISTS dbo.inventory_lots;
 DROP TABLE IF EXISTS dbo.stock_transfer_shortage_lines;
 DROP TABLE IF EXISTS dbo.stock_transfer_items;
 DROP TABLE IF EXISTS dbo.stock_transfers;
-DROP TABLE IF EXISTS dbo.expired_disposal_drafts;
 DROP TABLE IF EXISTS dbo.order_items;
 DROP TABLE IF EXISTS dbo.orders;
 DROP TABLE IF EXISTS dbo.inventory;
-DROP TABLE IF EXISTS dbo.products;
-DROP TABLE IF EXISTS dbo.staff_permissions;
+DROP TABLE IF EXISTS dbo.loyalty_point_transactions;
+DROP TABLE IF EXISTS dbo.loyalty_vouchers;
+DROP TABLE IF EXISTS dbo.loyalty_promotions;
+DROP TABLE IF EXISTS dbo.loyalty_customers;
+DROP TABLE IF EXISTS dbo.loyalty_config;
+DROP TABLE IF EXISTS dbo.idempotency_keys;
+DROP TABLE IF EXISTS dbo.user_sessions;
 DROP TABLE IF EXISTS dbo.notifications;
+DROP TABLE IF EXISTS dbo.purchase_drafts;
+DROP TABLE IF EXISTS dbo.staff_branch_assignments;
+DROP TABLE IF EXISTS dbo.staff_permissions;
 DROP TABLE IF EXISTS dbo.accounts;
+DROP TABLE IF EXISTS dbo.products;
+DROP TABLE IF EXISTS dbo.categories;
 DROP TABLE IF EXISTS dbo.staff;
 DROP TABLE IF EXISTS dbo.revenue_points;
 DROP TABLE IF EXISTS dbo.dashboard_overviews;
@@ -149,11 +162,12 @@ CREATE TABLE dbo.stock_transfers (
   note                 NVARCHAR(300) NULL,
   shortage_note        NVARCHAR(300) NULL,
   shortage_reported_at DATETIME2(0)  NULL,
+  reject_reason        NVARCHAR(300) NULL,
   created_at           DATETIME2(0)  NOT NULL,
   CONSTRAINT FK_transfers_from FOREIGN KEY (from_branch_id) REFERENCES dbo.branches(id),
   CONSTRAINT FK_transfers_to FOREIGN KEY (to_branch_id) REFERENCES dbo.branches(id),
   CONSTRAINT CK_transfers_type CHECK (type IN (N'IMPORT', N'TRANSFER')),
-  CONSTRAINT CK_transfers_status CHECK (status IN (N'PENDING', N'RECEIVED', N'SHORTAGE', N'CANCELLED'))
+  CONSTRAINT CK_transfers_status CHECK (status IN (N'PENDING', N'APPROVED', N'RECEIVED', N'SHORTAGE', N'CANCELLED', N'REJECTED'))
 );
 GO
 CREATE INDEX idx_transfers_to ON dbo.stock_transfers(to_branch_id);
@@ -213,26 +227,6 @@ CREATE TABLE dbo.stock_transfer_shortage_lines (
     REFERENCES dbo.stock_transfers(id) ON DELETE CASCADE,
   CONSTRAINT CK_shortage_missing CHECK (missing_quantity >= 0)
 );
-GO
-
--- ---------------------------------------------------------------------
---  Nháp phiếu nhập hàng (lưu theo tài khoản, còn sau khi đăng xuất)
--- ---------------------------------------------------------------------
-CREATE TABLE dbo.purchase_drafts (
-  id                NVARCHAR(40)  NOT NULL CONSTRAINT PK_purchase_drafts PRIMARY KEY,
-  code              NVARCHAR(30)  NOT NULL,
-  branch_id         NVARCHAR(20)  NOT NULL,
-  created_by_user_id NVARCHAR(20) NOT NULL,
-  created_by_name   NVARCHAR(100) NOT NULL,
-  payload           NVARCHAR(MAX) NOT NULL,
-  updated_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSDATETIME(),
-  CONSTRAINT FK_purchase_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
-  CONSTRAINT FK_purchase_drafts_owner FOREIGN KEY (created_by_user_id)
-    REFERENCES dbo.accounts(user_id) ON DELETE CASCADE
-);
-GO
-CREATE INDEX idx_purchase_drafts_owner
-  ON dbo.purchase_drafts(created_by_user_id, updated_at DESC);
 GO
 
 -- ---------------------------------------------------------------------
@@ -306,6 +300,26 @@ CREATE TABLE dbo.accounts (
   CONSTRAINT FK_accounts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
   CONSTRAINT CK_accounts_role CHECK (role IN (N'ADMIN', N'MANAGER', N'STAFF'))
 );
+GO
+
+-- ---------------------------------------------------------------------
+--  Nháp phiếu nhập hàng (lưu theo tài khoản, còn sau khi đăng xuất)
+-- ---------------------------------------------------------------------
+CREATE TABLE dbo.purchase_drafts (
+  id                NVARCHAR(40)  NOT NULL CONSTRAINT PK_purchase_drafts PRIMARY KEY,
+  code              NVARCHAR(30)  NOT NULL,
+  branch_id         NVARCHAR(20)  NOT NULL,
+  created_by_user_id NVARCHAR(20) NOT NULL,
+  created_by_name   NVARCHAR(100) NOT NULL,
+  payload           NVARCHAR(MAX) NOT NULL,
+  updated_at        DATETIME2(0)  NOT NULL CONSTRAINT DF_purchase_drafts_updated DEFAULT SYSDATETIME(),
+  CONSTRAINT FK_purchase_drafts_branch FOREIGN KEY (branch_id) REFERENCES dbo.branches(id),
+  CONSTRAINT FK_purchase_drafts_owner FOREIGN KEY (created_by_user_id)
+    REFERENCES dbo.accounts(user_id) ON DELETE CASCADE
+);
+GO
+CREATE INDEX idx_purchase_drafts_owner
+  ON dbo.purchase_drafts(created_by_user_id, updated_at DESC);
 GO
 
 -- ---------------------------------------------------------------------
@@ -430,6 +444,32 @@ CREATE TABLE dbo.revenue_points (
   CONSTRAINT CK_revenue_height CHECK (height_percent BETWEEN 0 AND 100),
   CONSTRAINT CK_revenue_active CHECK (is_active IN (0, 1))
 );
+GO
+
+-- ---------------------------------------------------------------------
+--  Log đồng bộ hoá đơn điện tử (SOAP giả lập, Bạn B 2026-12-18)
+-- ---------------------------------------------------------------------
+CREATE TABLE dbo.invoice_sync_logs (
+  id              NVARCHAR(40)  NOT NULL CONSTRAINT PK_invoice_sync_logs PRIMARY KEY,
+  idempotency_key NVARCHAR(64)  NULL,
+  order_id        NVARCHAR(40)  NULL,
+  trace_id        NVARCHAR(40)  NOT NULL,
+  status          NVARCHAR(20)  NOT NULL,
+  invoice_id      NVARCHAR(40)  NULL,
+  tax_code        NVARCHAR(20)  NULL,
+  total_amount    INT           NULL,
+  item_count      INT           NOT NULL CONSTRAINT DF_invoice_logs_items DEFAULT 0,
+  request_xml     NVARCHAR(MAX) NULL,
+  response_xml    NVARCHAR(MAX) NULL,
+  error_message   NVARCHAR(400) NULL,
+  retry_count     INT           NOT NULL CONSTRAINT DF_invoice_logs_retry DEFAULT 0,
+  created_at      DATETIME2(0)  NOT NULL CONSTRAINT DF_invoice_logs_created DEFAULT SYSDATETIME(),
+  CONSTRAINT CK_invoice_logs_status CHECK (status IN (N'SYNCED', N'FAILED'))
+);
+GO
+CREATE INDEX idx_invoice_sync_logs_created ON dbo.invoice_sync_logs(created_at DESC, id DESC);
+GO
+CREATE INDEX idx_invoice_sync_logs_idem ON dbo.invoice_sync_logs(idempotency_key, status);
 GO
 
 -- ---------------------------------------------------------------------

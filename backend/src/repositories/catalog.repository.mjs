@@ -43,6 +43,14 @@ export const findProductByBarcode = async (db, barcode) => {
   return row ? mapProduct(row) : null;
 };
 
+export const findProductStatusByBarcode = async (db, barcode) => {
+  const row = await db.get(
+    "SELECT COALESCE(status, N'ACTIVE') AS status FROM products WHERE barcode = ?",
+    barcode
+  );
+  return row ? row.status : null;
+};
+
 export const findProductImageBySku = async (db, sku) => {
   const row = await db.get(
     'SELECT image_mime_type, image_base64 FROM products WHERE sku = ?',
@@ -56,12 +64,13 @@ export const findProductImageBySku = async (db, sku) => {
 export const insertProduct = async (db, product) =>
   db.run(
     `INSERT INTO products
-       (sku, name, category, unit, price, cost_price, barcode, capacity_weight,
+       (sku, name, category, category_id, unit, price, cost_price, barcode, capacity_weight,
         appearance_description, image_mime_type, image_base64, min_threshold, image_file)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     product.sku,
     product.name,
     product.category,
+    product.categoryId ?? null,
     product.unit,
     product.price,
     product.costPrice ?? null,
@@ -85,6 +94,7 @@ export const updateProductDetails = async (db, sku, product) => {
   const values = [
     product.name,
     product.category,
+    product.categoryId ?? null,
     product.unit,
     product.barcode || null,
     product.capacityWeight || null,
@@ -94,7 +104,7 @@ export const updateProductDetails = async (db, sku, product) => {
   if (product.imageBase64) values.push(product.imageMimeType, product.imageBase64);
   values.push(sku);
   return (await db.run(
-    `UPDATE products SET name = ?, category = ?, unit = ?, barcode = ?, capacity_weight = ?,
+    `UPDATE products SET name = ?, category = ?, category_id = ?, unit = ?, barcode = ?, capacity_weight = ?,
        appearance_description = ?, min_threshold = ?${imageSql} WHERE sku = ?`,
     ...values
   )).changes;

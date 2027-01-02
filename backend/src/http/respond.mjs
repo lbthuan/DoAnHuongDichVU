@@ -58,6 +58,57 @@ export const sendError = (res, error, origin) => {
   );
 };
 
+/** Ghi response XML (SOAP) — không bọc envelope JSON. */
+export const sendXml = (res, status, xml, origin) => {
+  const body = String(xml ?? '');
+  res.writeHead(status, {
+    'Content-Type': 'text/xml; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    ...corsHeaders(origin),
+  });
+  res.end(body);
+};
+
+export const escapeXml = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+
+/** SOAP Fault theo chuẩn SOAP 1.1. */
+export const soapFaultXml = (message, faultCode = 'soapenv:Client') =>
+  `<?xml version="1.0" encoding="UTF-8"?>\r\n` +
+  `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">\r\n` +
+  '  <soapenv:Body>\r\n' +
+  '    <soapenv:Fault>\r\n' +
+  `      <faultcode>${faultCode}</faultcode>\r\n` +
+  `      <faultstring>${escapeXml(message)}</faultstring>\r\n` +
+  '    </soapenv:Fault>\r\n' +
+  '  </soapenv:Body>\r\n' +
+  '</soapenv:Envelope>';
+
+/** Đọc body thô (XML/SOAP); body rỗng → ''. */
+export const readTextBody = (req, limit = config.bodyLimitBytes) =>
+  new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new AppError(413, 'PAYLOAD_TOO_LARGE', 'Dữ liệu gửi lên quá lớn.'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+
 /** Đọc body JSON; body rỗng → {}. */
 export const readJsonBody = (req, limit = config.bodyLimitBytes) =>
   new Promise((resolve, reject) => {

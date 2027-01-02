@@ -182,6 +182,7 @@ export const mapTransfer = (row, items, shortageItems) => ({
   shortageItems,
   ...(row.shortage_note ? { shortageNote: row.shortage_note } : {}),
   ...(row.shortage_reported_at ? { shortageReportedAt: row.shortage_reported_at } : {}),
+  ...(row.reject_reason ? { rejectReason: row.reject_reason } : {}),
 });
 
 /** Nhân viên được xem là đang hoạt động nếu dùng ứng dụng trong 30 phút gần nhất. */
